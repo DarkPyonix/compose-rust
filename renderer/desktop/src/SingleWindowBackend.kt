@@ -26,9 +26,7 @@ import kotlinx.coroutines.awaitCancellation
  * is refused (`supportsMultipleWindows = false`), causing [WindowManager] to emit
  * `HostEvent.WindowUnavailable` once for that node without opening or stacking another view.
  */
-internal class SingleWindowBackend(
-    private val onTitleBarHeight: (Float?) -> Unit = {},
-) : WindowBackend {
+internal class SingleWindowBackend : WindowBackend {
     override val supportsMultipleWindows: Boolean = false
 
     private val activeNodeIdState = mutableStateOf(0)
@@ -49,7 +47,6 @@ internal class SingleWindowBackend(
         current = handle
         activeNodeIdState.value = config.nodeId
         titleState.value = config.title
-        config.titleBarHeight?.let(onTitleBarHeight)
         return handle
     }
 
@@ -68,9 +65,7 @@ internal class SingleWindowBackend(
             if (!closed) titleState.value = title
         }
 
-        override fun setTitleBarHeight(height: Float?) {
-            if (!closed) onTitleBarHeight(height)
-        }
+        override fun setTitleBarHeight(height: Float?) {}
 
         override fun setPosition(x: Float, y: Float) {}
 
@@ -111,11 +106,9 @@ internal class SingleWindowBackend(
 internal class SingleWindowSession(
     val host: ComposeRustHost,
     onExit: () -> Unit = {},
-    onTitleBarHeight: (Float?) -> Unit = {},
 ) {
     val isMultiWindowMode: Boolean = host.table.window?.mode == WindowMode.Windows
-    val backend: SingleWindowBackend? =
-        if (isMultiWindowMode) SingleWindowBackend(onTitleBarHeight) else null
+    val backend: SingleWindowBackend? = if (isMultiWindowMode) SingleWindowBackend() else null
     val manager: WindowManager? = backend?.let { WindowManager(host, it, onExit = onExit) }
 
     val activeWindowNodeId: Int

@@ -508,17 +508,11 @@ def package_macos(request: PackRequest) -> dict:
         if request.dry_run:
             app = staging / f"{meta.title}.app"
         else:
-            for path in extras.values():
-                if bundle.renderer_reference(path) is not None:
-                    raise VelopackError(
-                        f"--extra-executable {path} loads {bundle.RENDERER_LIBRARY} from where it "
-                        f"was built, which is not on the reader's Mac; link its renderer in"
-                    )
             app = bundle.assemble(app_meta, request.executable, staging)
             stage_executables(extras, app / "Contents" / "MacOS")
-            # Code nested below the bundle's standard places (a renderer's
-            # Frameworks/lib) is signed innermost first here, because `codesign --deep`
-            # does not reach every such file; vpk then signs the whole bundle over it.
+            # The programs beside the main one are signed first here, because codesign refuses
+            # the main executable while other code in the bundle is unsigned; vpk then signs the
+            # whole bundle over it.
             bundle.sign(app)
             outside = bundle.absolute_references(app)
             if outside:

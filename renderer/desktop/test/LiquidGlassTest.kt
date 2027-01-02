@@ -145,18 +145,6 @@ class LiquidGlassTest {
         )
     }
 
-    @Test
-    fun fr14_1_5_native_window_info_reports_live_focus_state() {
-        var focused = true
-        val info = dev.darkpyonix.composerust.ui.platform.NativeWindowInfo(
-            size = { IntSize(800, 600) },
-            focused = { focused },
-        )
-        assertTrue(info.isWindowFocused)
-        focused = false
-        assertFalse(info.isWindowFocused)
-    }
-
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test
     fun fr19_scroll_event_is_delivered_at_the_last_pointer_position() {

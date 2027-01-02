@@ -2,28 +2,27 @@
 # Usage: scripts/stand-in-renderer.sh [--webview] <output directory>
 #        scripts/stand-in-renderer.sh [--webview] --if-refused <output directory>
 #
-# Build a stand-in for the renderer: a shared library with the renderer's file name and
-# its two entry points, generated from this checkout's schema, that draws nothing.
+# Build a stand-in for the renderer: a static archive with the renderer's file name
+# and entry points, generated from this checkout's schema, that draws nothing.
 #
 # What it is for. A build of this crate links a renderer, and the build script refuses
 # one generated from a different schema than the crate, which is right: the program would
 # start and draw nothing. On a checkout whose schema has moved since the last release that
 # leaves nothing to link at all, because the only renderer to be had without tens of
-# minutes of native-image building is the published one, and it was built from the old
+# minutes of renderer building is the published one, and it was built from the old
 # schema. A version bump does the same from the other side: until that version is
 # released there is no published renderer for it at all. A check about packaging or about
 # how a binary finds its renderer then fails for a reason that has nothing to do with what
 # it checks, and keeps failing until the next release.
 #
-# This answers those checks with a library that is what they are about: a file of the
-# right name, in the layout a distribution has, that a binary links against and the
-# loader has to find, carrying this checkout's schema hash so the build script accepts it
+# This answers those checks with an archive that is what they are about: a file of the
+# right name, in the layout a distribution has, that a binary links, carrying this checkout's schema hash so the build script accepts it
 # on the same terms it accepts a real one. It is never a renderer anyone can use. Asked to
 # run, it says it is a stand-in and fails.
 #
 # The layout is the one COMPOSE_RUST_RENDERER_DIR accepts:
 #
-#     <output>/lib/libcompose_rust_renderer.{dylib,so}
+#     <output>/lib/libcompose_rust_renderer.a
 #     <output>/schema-hash.txt
 #     <output>/renderer.features     (with --webview)
 #
@@ -102,8 +101,7 @@ if [[ $if_refused -eq 1 ]]; then
 fi
 
 case "$(uname -s)" in
-    Darwin) library=libcompose_rust_renderer.dylib ;;
-    Linux) library=libcompose_rust_renderer.so ;;
+    Darwin | Linux) library=libcompose_rust_renderer.a ;;
     *)
         echo "error: no stand-in renderer for $(uname -s)" >&2
         exit 1
@@ -111,10 +109,12 @@ case "$(uname -s)" in
 esac
 
 compiler="${CC:-cc}"
-command -v "$compiler" >/dev/null || {
-    echo "error: no C compiler ($compiler) on PATH to build the stand-in renderer with" >&2
-    exit 1
-}
+for tool in "$compiler" ar; do
+    command -v "$tool" >/dev/null || {
+        echo "error: no $tool on PATH to build the stand-in renderer with" >&2
+        exit 1
+    }
+done
 
 rm -rf "$out"
 mkdir -p "$out/lib"
@@ -273,17 +273,8 @@ int32_t compose_rust_renderer_measure(
 }
 C
 
-if [[ "$(uname -s)" == "Darwin" ]]; then
-    # Room in the header for the absolute install name the build script writes into it.
-    "$compiler" -dynamiclib -Wl,-headerpad_max_install_names \
-        -o "$out/lib/$library" "$out/stand-in.c"
-else
-    # With the same table of Host references the real library carries, which is what
-    # makes an application export the functions the renderer calls back into. No SONAME,
-    # like the real one: the build script gives it one naming where it sits.
-    "$compiler" -shared -fPIC -o "$out/lib/$library" "$out/stand-in.c" \
-        "$repo_root/renderer/desktop/c/linux_host_references.c"
-fi
+"$compiler" -c -fPIC -o "$out/stand-in.o" "$out/stand-in.c"
+ar rcs "$out/lib/$library" "$out/stand-in.o"
 
 cp "$repo_root/compose-rust/schema-hash.txt" "$out/schema-hash.txt"
 [[ $webview -eq 0 ]] || echo webview > "$out/renderer.features"

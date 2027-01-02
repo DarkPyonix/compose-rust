@@ -5,10 +5,9 @@
 #     libcompose_rust_renderer.a        the renderer (Compose, Skia, the interpreter, our code)
 #     libcompose_rust_renderer_api.h    the header Kotlin/Native generates for it
 #
-# The two symbols the Host calls are the same ones the desktop build exports, with the same
-# names and the same signatures: compose_rust_renderer_run and
-# compose_rust_renderer_request_frame. There is no isolate and therefore no C shim here;
-# see ios/src/IosEntryPoints.kt.
+# The Host calls two symbols, compose_rust_renderer_run and
+# compose_rust_renderer_request_frame. There is no C shim: see staticlib/src/IosEntryPoints.kt,
+# which the Apple platforms share.
 #
 # Usage: build-ios.sh [--target simulator|device] [--release]
 set -euo pipefail
@@ -79,9 +78,8 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR" "$LOG_DIR"
 
 # Compiling the module gives us the klib and, in the debug log, the exact set of dependency
-# klibs the compiler resolved. Scraping the build's own log is how the desktop script gets
-# its classpath too (build-native.sh reads java.class.path from the JVM run): the linking
-# step must be handed exactly what the compile used, not a list maintained by hand.
+# klibs the compiler resolved: the linking step must be handed exactly what the compile used,
+# not a list maintained by hand.
 build_log="$LOG_DIR/$amper_platform-build.log"
 # Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
 source "$PROJECT_DIR/scripts/webview-variant.sh"

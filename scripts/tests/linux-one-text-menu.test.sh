@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
-# The Linux windows put up one right-click menu on a text field, and it is Compose's drawn menu.
+# The Linux window puts up one right-click menu on a text field, and it is Compose's drawn menu.
 #
-# X11 has no toolkit-free standard OS popup menu, so both Linux paths rely on Compose's drawn
+# X11 has no toolkit-free standard OS popup menu, so the Linux window relies on Compose's drawn
 # context menu backed by the X11 CLIPBOARD selection so Paste enabled state follows clipboard
 # text.
 #
 # The Kotlin/Native Linux renderer keeps ComposeFoundationFlags.isNewContextMenuEnabled = false
 # and platformTextMenuModifier = Modifier (nothing suppresses Compose's menu), and wires
 # LocalClipboard and LocalClipboardManager to X11Window's readClipboardText / writeClipboardText.
-#
-# The GraalVM Linux window (X11Window.kt) mounts NativeWindowContent, which provides
-# LocalClipboard and LocalClipboardManager backed by the window's pasteboard.
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -54,17 +51,7 @@ grep -Fq 'isNewContextMenuEnabled' "$linux_test" ||
 grep -Fq 'hasText()' "$linux_test" ||
     fail "LinuxTextMenuTest.kt does not check clipboard hasText() availability"
 
-# The GraalVM X11 window uses NativeWindowContent, which wires LocalClipboard / LocalClipboardManager.
-graal_x11="$renderer/desktop/src/X11Window.kt"
-shell="$renderer/desktop/src/NativeWindowShell.kt"
-grep -Fq 'NativeWindowContent(' "$graal_x11" ||
-    fail "GraalVM X11Window.kt does not mount NativeWindowContent"
-grep -Fq 'LocalClipboard provides WindowClipboard' "$shell" ||
-    fail "NativeWindowShell.kt does not provide LocalClipboard"
-grep -Fq 'LocalClipboardManager provides WindowClipboardManagerInstance' "$shell" ||
-    fail "NativeWindowShell.kt does not provide LocalClipboardManager"
-
 if (( red == 0 )); then
-    echo "ok    one right-click menu on the Linux windows, Compose's drawn menu with X11 clipboard wired on both paths"
+    echo "ok    one right-click menu on the Linux window, Compose's drawn menu with X11 clipboard wired"
 fi
 exit $red

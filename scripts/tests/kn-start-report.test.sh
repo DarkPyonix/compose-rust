@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# The Kotlin/Native desktop renderers say how far their start got in the same three lines the
-# native image does, and their smoke runs fail without them.
+# The desktop renderers say how far their start got in three lines, and their smoke runs fail
+# without them.
 #
-# The native image's windows print a window line, a scene line naming the main dispatcher and
-# a first-frame line, and its smoke runs refuse a run that lacks any of them, because a
-# renderer that returns 0 has not shown that it drew anything. The Kotlin/Native renderers
-# printed none of them, and their CI ran an application without reading what it printed, so a
-# window that opened and never drew passed.
+# A window line, a scene line naming the main dispatcher and a first-frame line. A smoke run
+# that lacks any of them is refused, because a renderer that returns 0 has not shown that it
+# drew anything: a window that opened and never drew would pass.
 #
 # Checks three things without a renderer, a toolchain or a display:
 #   - renderer/desktop/scripts/smoke-test-kn.sh, against stand-in applications that print what
@@ -72,13 +70,13 @@ expect() {
 # and the process in front of every line.
 nslog='2026-10-16 13:09:01.123 consumer[4242:9001] '
 macos_window="${nslog}compose-rust: a window of our own, 1040x720 at 2.0x, with no toolkit in it"
-macos_scene="${nslog}compose-rust: Compose scene created, main dispatcher kotlinx.coroutines.DarwinMainDispatcher (compose.main.dispatcher=unset), window 1040x720 at 2.0x"
+macos_scene="${nslog}compose-rust: Compose scene created, main dispatcher kotlinx.coroutines.DarwinMainDispatcher, window 1040x720 at 2.0x"
 macos_frame="${nslog}compose-rust: first frame drawn, 1040x720"
 linux_window='compose-rust: a window of our own, 520x360 at 1.0x, with no toolkit in it'
-linux_scene='compose-rust: Compose scene created, main dispatcher dev.darkpyonix.composerust.ui.platform.FrameDispatcher (compose.main.dispatcher=unset), window 520x360 at 1.0x'
+linux_scene='compose-rust: Compose scene created, main dispatcher dev.darkpyonix.composerust.ui.platform.FrameDispatcher, window 520x360 at 1.0x'
 # What the Linux renderer printed before it installed a main dispatcher of its own: the stand-in
 # kotlinx.coroutines answers with where a platform has none, which throws at the first dispatch.
-linux_missing_scene='compose-rust: Compose scene created, main dispatcher kotlinx.coroutines.MissingMainDispatcher (compose.main.dispatcher=unset), window 520x360 at 1.0x'
+linux_missing_scene='compose-rust: Compose scene created, main dispatcher kotlinx.coroutines.MissingMainDispatcher, window 520x360 at 1.0x'
 linux_frame='compose-rust: first frame drawn, 520x360'
 drew='self-check: the renderer drew 2 frames'
 
@@ -92,6 +90,8 @@ expect nfr14_kn_linux_smoke_passes_a_run_that_drew_a_frame pass linux 0 \
 expect nfr14_kn_smoke_fails_a_run_with_no_start_lines fail macos 0 "$drew" "a window of our own"
 expect nfr14_kn_linux_smoke_fails_a_run_with_no_start_lines fail linux 0 "$drew" "a window of our own"
 
+expect nfr14_kn_smoke_fails_when_no_window_was_opened fail macos 0 \
+    "$macos_scene"$'\n'"$macos_frame"$'\n'"$drew" "a window of our own"
 expect nfr14_kn_smoke_fails_when_no_scene_was_made fail macos 0 \
     "$macos_window"$'\n'"$macos_frame"$'\n'"$drew" "Compose scene created"
 expect nfr14_kn_smoke_fails_when_no_frame_was_drawn fail linux 0 \

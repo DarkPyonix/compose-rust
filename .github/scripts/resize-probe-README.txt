@@ -55,8 +55,7 @@ Why there is a control window
 
 The quick way: every app, every path, every edge, all three rates
   Double-click run-probe-v2.cmd (or run run-probe-v2.ps1 in PowerShell) and do not touch the
-  mouse until it says "Done". It drags hand-check.exe (the Kotlin/Native renderer), then
-  graalvm\bin\hand-check.exe (the GraalVM native image renderer) when it is there, each with
+  mouse until it says "Done". It drags hand-check.exe (the renderer) with
   resize frames on the CPU (new), the window's one drawing path, and then the
   control window (late): the right, bottom and left edges and the bottom right corner at 16, 8
   and 1 ms per mouse move, and the window states once. Every drag has the markers on. It
@@ -64,25 +63,12 @@ The quick way: every app, every path, every edge, all three rates
   and zips the logs and frames into probe-logs.zip. Send that file, and look at
   probe-logs\contact-sheet.png: every frame a verdict is about is there to see.
 
-  graalvm\bin\hand-check.exe is not hand-check: compose-rust links only the Kotlin/Native
-  renderer on Windows, so hand-check cannot link the GraalVM image. It is the C smoke host
-  (renderer/desktop/c/smoke_host.c) linked to that image, which draws hand-check's marker scene
-  under DXC_RESIZE_MARKER=1, as run-probe-v2 sets it. CI keeps it as the
-  hand-check-windows-graalvm artifact: unpack that into a graalvm folder beside this file.
-  Started by itself it shows the smoke host's own small tree, a label and a button.
-
-  In CI the GraalVM window is reported and does not gate (compose-rust#687). It is not the
-  window a release ships (the Kotlin/Native one is), and today it prints none of the CPU resize
-  path lines the gate looks for and shows an occasional one-frame gap in a drag. The CI jobs
-  print the verdicts, keep the frames and count the drags that showed a fault, and fail only
-  when the probe did not run or the control passes. They turn strict when that is fixed.
-
   Then check by hand, in hand-check.exe, in the first text field: type a few letters, press
   Ctrl+A (all of it is selected), Ctrl+C, click at the end and press Ctrl+V (the text appears
-  again). Say whether all three worked. The GraalVM smoke host has no text field to check.
+  again). Say whether all three worked.
 
 Memory, both apps
-  Every probe log has three lines from outside the app, the same way for both renderers:
+  Every probe log has three lines from outside the app, the same way for both apps:
       memory start                 once the window has opened and drawn, before the drag
       memory peak during the drag  the highest of samples taken every 50 ms while the button is down
       memory settled               about two seconds after the button came up
@@ -127,11 +113,9 @@ How to run one drag by hand (PowerShell, in the folder that holds hand-check.exe
   --travel N (how far out, default to the edge of the work area less 16 px, at most 600 px
   for edges other than the right one),
   --out FILE (default: the console), --class NAME (window class, default ComposeRustWindow),
-  --wait-seconds N (how long to wait for the window, default 180), --place (put the window at
-  the primary monitor's work area's top left at 640x480 from the probe as soon as it holds
-  still, for an application that does not do it itself: the GraalVM renderer, which has no
-  DXC_REAL_DRAG hook), --place-after N (without --place, the probe puts the window there itself
-  when it is not there after N seconds, default 20: when it opened on another monitor, say).
+  --wait-seconds N (how long to wait for the window, default 180), --place-after N (when the
+  application has not put the window at the primary monitor's work area's top left itself
+  after N seconds, default 20, the probe does: when it opened on another monitor, say).
   The drag always happens on the primary monitor, which is the one recorded.
 
   The control window: resize-control.exe [--delay-ms N] [--seconds N], with --class

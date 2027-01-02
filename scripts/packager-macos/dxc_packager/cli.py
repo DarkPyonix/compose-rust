@@ -34,9 +34,6 @@ def _add_app_arguments(parser):
                         help="directory holding the application's Cargo.toml and Dioxus.toml")
     parser.add_argument("--executable", required=True, type=Path,
                         help="the executable cargo built (not one already taken from a bundle)")
-    parser.add_argument("--renderer-dir", type=Path,
-                        help="the renderer's lib directory, when the executable names it "
-                             "through @rpath rather than by its path")
     parser.add_argument("--out", required=True, type=Path, help="directory to put Name.app in")
     parser.add_argument("--version", help="CFBundleShortVersionString; default from Cargo.toml")
     parser.add_argument("--build", help="CFBundleVersion; default the version")
@@ -63,7 +60,6 @@ def command_app(args):
         args.executable,
         args.out,
         extra_plist=extra,
-        renderer_dir=args.renderer_dir,
     )
     bundle.sign(app)
     problems = _verify(app)

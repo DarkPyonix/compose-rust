@@ -11,14 +11,12 @@ on first use, so nothing has to be installed separately.
 
 | Module | What it is |
 |---|---|
-| `native` | **The renderer.** The schema interpreter, the `HostConnection` implementations, the C entry points, and the macOS native-image build (`desktop/scripts/`, `desktop/c/`). This is the module that matters. |
-| `shared` | Compose code shared across platforms, including the IME test screen used to verify text input in a native build. |
-| `desktop` | JVM development shell for working on Compose code with hot reload and `@Preview`. |
+| `desktop` | The shared sources and the JVM side. The schema interpreter (`src/renderer/`), the generated protocol (`src/protocol/`) and the window rules every desktop renderer links are here, the interpreter's tests run here on the JVM, and `src/devshell/` is the development shell with hot reload and `@Preview`. The build scripts of every native renderer are in `desktop/scripts/`. No JVM ships. |
 | `ios` | **The renderer for iOS.** The same interpreter sources (`ios/src/shared/` symlinks `desktop/src/`) compiled by Kotlin/Native, plus the iOS half of the boundary: `IosHostConnection`, the UIKit entry, and the `java.nio` shim the generated codec needs. |
 | `staticlib` | The two `@CName` functions that become the C symbols of the iOS static library. Separate so that `-produce static` generates a C header for them and not for the whole of Compose. |
-| `macos` | **The renderer for macOS without a virtual machine in it.** The same interpreter sources (`macos/src/shared/` symlinks `desktop/src/`) compiled by Kotlin/Native, plus the window from the Compose fork (`native/macos`: `MacosWindow` and the Metal layer it draws into). Takes patched Compose and the window module from the local Maven repository; see `scripts/build-compose.sh` and `scripts/publish-window.sh`. |
+| `macos` | **The renderer for macOS.** The same interpreter sources (`macos/src/shared/` symlinks `desktop/src/`) compiled by Kotlin/Native, plus the window from the Compose fork (`native/macos`: `MacosWindow` and the Metal layer it draws into). Takes patched Compose and the window module from the local Maven repository; see `scripts/build-compose.sh` and `scripts/publish-window.sh`. |
 | `staticlib-macos` | The macOS twin of `staticlib`, sharing the same two entry points. |
-| `linux` | **The renderer for Linux without a virtual machine in it.** The same interpreter sources (`linux/src/shared/` symlinks `desktop/src/`), plus `LinuxWindow`: Xlib, GLX and the sync extension reached through `cinterop/x11.def`. Needs patched Compose for linuxX64 in the local Maven repository (`scripts/build-compose.sh --target linuxX64`) and the X11, Xext and GL development headers installed. |
+| `linux` | **The renderer for Linux.** The same interpreter sources (`linux/src/shared/` symlinks `desktop/src/`), plus `LinuxWindow`: Xlib, GLX and the sync extension reached through `cinterop/x11.def`. Needs patched Compose for linuxX64 in the local Maven repository (`scripts/build-compose.sh --target linuxX64`) and the X11, Xext and GL development headers installed. |
 | `staticlib-linux` | The Linux twin of `staticlib`, sharing the same two entry points. |
 | `android` | **The renderer for Android.** The same interpreter sources (`android/src/shared/` symlinks `desktop/src/`), plus the Android half of the boundary under `android/src/bridge/`: the generated JNI declarations, a `HostConnection` that reads the Host's arena through a direct `ByteBuffer`, and Android's own picture decoding. |
 | `web` | **The renderer for the browser.** The same interpreter sources (`web/src/shared/` symlinks `desktop/src/`), plus the web half of the boundary under `web/src/bridge/`: the generated imports, which reach the Host through a generated wasm trampoline with no JavaScript on the call, and the instantiation, a `HostConnection` that reads the Host's arena in place through a `java.nio` shim over wasm linear memory, and the browser's own `Intl` tables for the pickers. `web/scripts/build-host.sh` builds the Rust Host beside the page, `serve.sh` serves them together, and `test-boundary.sh` runs the boundary tests against a real Host. |
@@ -30,8 +28,7 @@ schema, never that file.
 ## Running
 
 ```bash
-./kotlin run -m desktop     # the renderer's development harness on the JVM
-./kotlin run -m desktop    # the Compose development shell
+./kotlin run -m desktop    # the development shell on the JVM
 ```
 
 ## Testing
@@ -41,22 +38,23 @@ schema, never that file.
 ./kotlin test -m desktop    # the interpreter's tests
 ```
 
-## Native image
+## Desktop
 
-The desktop renderer ships as a native shared library, built with Liberica NIK (upstream
-GraalVM skips AWT on macOS). From this directory:
+The desktop renderer ships as a Kotlin/Native static archive that the Rust build links into the
+application. From this directory:
 
 ```bash
-./desktop/scripts/build-native.sh   # build the shared library and stage lib/
-./desktop/scripts/smoke-test.sh     # link a C host against it and open a window
+./desktop/scripts/build-macos.sh --release     # build/macos/
+./desktop/scripts/build-linux.sh --release     # build/linux/, or build/linux-arm64/ with --arch arm64
+./desktop/scripts/build-windows.sh --release   # build/windows/, under Git Bash
+./desktop/scripts/smoke-test-kn.sh <application> macos   # run an application and check its window
 ```
 
 ## iOS
 
 iOS ships as a Kotlin/Native static library that exports the same two C symbols the desktop
 library does, so the Host does not know which platform it is linked against (SPEC PR-2, M5).
-There is no GraalVM and therefore no isolate, so there is no C shim either: `@CName` puts the
-symbol on the Kotlin function. `compose_rust_renderer_run` must be called on the process
+There is no C shim: `@CName` puts the symbol on the Kotlin function. `compose_rust_renderer_run` must be called on the process
 main thread, where `UIApplicationMain` installs the run loop, and it never returns.
 
 ```bash
@@ -65,8 +63,8 @@ main thread, where `UIApplicationMain` installs the run loop, and it never retur
 ./desktop/scripts/ios-smoke-test.sh --screenshot /tmp/ios.png   # run it on the simulator
 ```
 
-The smoke test links `desktop/c/smoke_host.c`, the same stand-in Host the desktop smoke test
-uses, so a passing run on both platforms is evidence that the C ABI really is one ABI.
+The smoke test links `desktop/c/smoke_host.c`, a stand-in Host in C, so a passing run shows that
+the C ABI works without Rust on the other side.
 
 ## Android
 

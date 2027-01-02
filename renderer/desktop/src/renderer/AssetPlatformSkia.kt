@@ -50,7 +50,7 @@ import org.jetbrains.skia.svg.SVGLengthUnit
 
 /**
  * Reading pictures where Skia is the graphics stack, which is every target Compose
- * Multiplatform draws itself: the desktop native image and iOS.
+ * Multiplatform draws itself: the desktop systems and iOS.
  *
  * The shared interpreter knows an asset is a raster or a vector and nothing more. Which
  * decoder turns the bytes into one is the platform's business, and Android's is a

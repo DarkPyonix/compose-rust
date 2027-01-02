@@ -1202,7 +1202,7 @@ static int in_move_size(DWORD thread) {
 }
 
 /*
- * The application's memory, read from outside it, so both renderers are measured the same way:
+ * The application's memory, read from outside it, so every application is measured the same way:
  * its private bytes and working set, and the video memory the GPU counters give the process
  * (GPU Process Memory, local and non-local). Sampled every 50 ms on a thread of its own; the
  * drag's peak is the highest sample while the button is down.
@@ -1333,10 +1333,9 @@ int main(int argc, char **argv) {
     edge_name = argument(argc, argv, "--edge", "right");
     frames_dir = argument(argc, argv, "--frames", NULL);
     gap_slack = atoi(argument(argc, argv, "--gap-slack", "0"));
-    int turn_on_full_drag = 0, place = 0, no_animation = 0;
+    int turn_on_full_drag = 0, no_animation = 0;
     for (int index = 1; index < argc; index++) {
         if (strcmp(argv[index], "--turn-on-full-window-drag") == 0) turn_on_full_drag = 1;
-        if (strcmp(argv[index], "--place") == 0) place = 1;
         if (strcmp(argv[index], "--markers") == 0) marker_mode = 1;
         if (strcmp(argv[index], "--no-animation") == 0) no_animation = 1;
     }
@@ -1430,11 +1429,10 @@ int main(int argc, char **argv) {
      * area of the monitor it opened on and asks for 640x480 pixels. What it gets can be larger,
      * because the window's minimum size is in logical pixels: at 200% the minimum is twice as
      * many physical pixels, and 640x480 is below it. So the probe takes whatever size the
-     * window settles at. When the window opened on another monitor, or the application does not
-     * place it at all (--place: the GraalVM renderer has no DXC_REAL_DRAG hook), the probe puts
-     * it there itself, once it has held still for a second: on its own after --place-after
-     * seconds (default 20), at once with --place. Moving to a monitor of another scale changes
-     * the window's size as it arrives, so it is placed up to three times.
+     * window settles at. When the window opened on another monitor, the probe puts it there
+     * itself after --place-after seconds (default 20), once it has held still for a second.
+     * Moving to a monitor of another scale changes the window's size as it arrives, so it is
+     * placed up to three times.
      */
     MONITORINFO work;
     memset(&work, 0, sizeof work);
@@ -1461,7 +1459,7 @@ int main(int argc, char **argv) {
             settled = 1;
             break;
         }
-        int ours = place || waited >= place_after_seconds * 1000;
+        int ours = waited >= place_after_seconds * 1000;
         if (!placed && ours && still >= 1000 && placements < 3 && waited >= next_placement) {
             BOOL done = SetWindowPos(window, NULL, work.rcWork.left, work.rcWork.top, 640, 480,
                                      SWP_NOZORDER | SWP_NOACTIVATE);

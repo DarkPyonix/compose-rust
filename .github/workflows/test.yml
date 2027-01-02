@@ -2,16 +2,11 @@
 #
 # This workflow is deliberately Rust-only. `scripts/check.sh` (fmt, clippy,
 # tests, --quick benchmarks) finishes in minutes, so it can gate every PR.
-# The GraalVM native-image build of the renderer is *not* here: it needs a
-# ~1GB Liberica NIK download and tens of minutes of native-image compilation
-# (INTENT D9-macOS), which is too slow to put in front of every push. That
-# build lives in test-native-renderer.yml, on a schedule and on pushes to main.
+# The builds of the renderers themselves are *not* here: each compiles Compose ahead of time
+# for tens of minutes, which is too slow to put in front of every push. They live in
+# test-native-renderer.yml and static-renderer.yml.
 #
-# INTENT D7 is the reason this split is legitimate: the development path (JVM
-# / Rust) and the distribution path (native-image) are separate by design, and
-# SPEC NFR-5 states the native-image build is not part of the development loop.
-#
-# macOS is the primary platform (SPEC PR-8), but the Host crate itself is
+# macOS is the primary platform, but the Host crate itself is
 # portable, so Linux is in the matrix too: it costs nothing extra in wall time
 # and it catches accidental macOS-only assumptions in the Rust code early.
 
@@ -544,8 +539,7 @@ jobs:
       fail-fast: false
       matrix:
         # Both, because some of these scripts are platform specific and skip elsewhere.
-        # install-nik.sh only means anything on macOS, so running the suite on Linux alone
-        # would silently cover none of it.
+        # Running the suite on one system alone would silently cover none of those.
         os: ${{ fromJSON(needs.changed.outputs.os) }}
     steps:
       - uses: actions/checkout@v4
@@ -609,17 +603,7 @@ jobs:
             ~/.cargo/bin/wasm2es6js
           key: ${{ steps.cache-wasm-bindgen.outputs.cache-primary-key }}
 
-      - name: Install patchelf
-        # The same test bundles that application the way one that ships would, which means
-        # rewriting the executable's DT_NEEDED entry. Without patchelf it says so and skips
-        # that half rather than passing quietly.
-        if: runner.os == 'Linux'
-        run: bash .github/scripts/apt-update.sh && sudo apt-get install -y patchelf
-
       - name: Run scripts/tests
-        # the release sync script and scripts/install-nik.sh carry their own
-        # tests; they run against throwaway temporary directories only.
-        #
         # Every test runs whatever came before it. Stopping at the first red meant one
         # failing test hid every test after it, and those went unrun without anyone
         # being told. The step still fails, at the end, naming each test that did.

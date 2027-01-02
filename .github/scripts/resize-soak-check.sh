@@ -11,34 +11,23 @@
 # carries the system's own account of the footprint by kind (`footprint`), from which the
 # table takes what IOSurfaces and the graphics driver hold.
 #
-# The GraalVM image prints its heap on lines of its own ("soak heap"), because the window is
-# C and cannot see it; the heap shown for a reading is the last such line before it.
-#
 # Prints a Markdown table of every reading, then one line per check.
 #
-# The bound both macOS jobs pass is 16 MB over 1500 resizes (15 rounds), from CI runs
-# 39028836346 and 39028159924 on macOS arm64:
+# The bound the macOS job passes is 16 MB over 1500 resizes (15 rounds), from CI run
+# 39028836346 on macOS arm64:
 #
-#   Kotlin/Native  rest 30 MB; settled 35 after round 1 and 37 to 38 from round 2 to 15, so
-#                  +7 to +8 and flat. Of the 7: 4.7 in footprint's "app-specific tag 7" (the
-#                  runtime's heap pages; 10 to 11 MB live), a drawable at the next 256
-#                  pixel step 1.5 (IOSurface), malloc 1, the graphics driver 0.3.
-#   GraalVM image  rest 29 MB; settled +1 to +9, a saw: the image's heap ("untagged") grows
-#                  0.5 MB a round to 7 MB used of its 64 MB cap and drops at the young
-#                  collection (round 13). The graphics driver's memory also grew 128 KB
-#                  every drag, without end over 60: the Skia command buffers of frames the
-#                  renderer's loop drew were autoreleased on a thread no pool drained. The
-#                  fork's window now draws each frame in a pool of its own; the check below
-#                  is what caught it.
+#   rest 30 MB; settled 35 after round 1 and 37 to 38 from round 2 to 15, so +7 to +8 and
+#   flat. Of the 7: 4.7 in footprint's "app-specific tag 7" (the runtime's heap pages; 10 to
+#   11 MB live), a drawable at the next 256 pixel step 1.5 (IOSurface), malloc 1, the graphics
+#   driver 0.3.
 #
-#   Skia's GPU resource cache is not part of it: the same soaks with its limit at 16 MB
-#   instead of the default 256 gave the same readings to the megabyte on both paths, and so
-#   did the native image's with it at 0. Skia's CPU cache stayed at 0.
+#   Skia's GPU resource cache is not part of it: the same soak with its limit at 16 MB
+#   instead of the default 256 gave the same readings to the megabyte. Skia's CPU cache
+#   stayed at 0.
 #
-# 16 is twice the largest plateau, which leaves room for the heap's saw and a drawable step
-# at a size the runner's screen rounds differently, and memory that grew without end at the
-# rate the owner's machine showed for the native image (about 2 MB per 150 resizes) would
-# cross it inside the 1500.
+# 16 is twice the plateau, which leaves room for the heap's saw and a drawable step at a size
+# the runner's screen rounds differently, and memory that grew without end at 2 MB per 150
+# resizes would cross it inside the 1500.
 #
 # It also fails if the graphics driver's memory keeps growing from round to round, which a
 # bound on the whole footprint is too coarse to see early: see accel_bound_kb.
@@ -49,11 +38,10 @@ log="$1"
 bound="$2"
 rounds_wanted="${3:-15}"
 # How much the graphics driver's memory (footprint's "IOAccelerator" kinds) may grow from round
-# 3 to the last. It is allocated in 64 KB regions. The Kotlin/Native window's wandered by 160 KB
-# over 13 rounds with no trend (CI run 39028836346); the native image's window grew by two
-# regions every round, 1.9 MB over 15 rounds (run 39028159924), until its frames were drawn in
-# autorelease pools of their own. 512 KB is eight regions: well
-# above the wander, and over the 12 rounds compared a leak of 43 KB a drag or more reaches it.
+# 3 to the last. It is allocated in 64 KB regions. The window's wandered by 160 KB over 13
+# rounds with no trend (CI run 39028836346). Frames drawn without an autorelease pool of their
+# own once grew it by two regions every round. 512 KB is eight regions: well above the wander,
+# and over the 12 rounds compared a leak of 43 KB a drag or more reaches it.
 accel_bound_kb=512
 
 [[ -f "$log" ]] || { echo "FAIL no log at $log" >&2; exit 1; }
@@ -72,12 +60,6 @@ awk -v bound="$bound" -v wanted="$rounds_wanted" -v accel_bound_kb="$accel_bound
         if (unit == "MB") return value
         if (unit == "GB") return value * 1024
         return 0
-    }
-    /compose-rust: soak heap / {
-        heap = field($0, "used_mb") "/" field($0, "max_mb")
-        skia_cpu = field($0, "skia_cpu_cache_mb")
-        skia_limit = field($0, "skia_cache_limit_mb")
-        next
     }
     /compose-rust: soak breakdown / {
         # "... breakdown round=R phase <dirty> <unit> <clean> <unit> <reclaimable> <unit> <regions> <category...>"
@@ -112,14 +94,10 @@ awk -v bound="$bound" -v wanted="$rounds_wanted" -v accel_bound_kb="$accel_bound
         row_fp[n_rows] = fp
         row_metal[n_rows] = field(line, "metal_allocated_mb")
         live = field(line, "heap_live_mb")
-        row_heap[n_rows] = heap
+        row_heap[n_rows] = ""
         if (live != "") row_heap[n_rows] = live "/" field(line, "heap_target_mb")
-        cpu = field(line, "skia_cpu_cache_mb")
-        row_skia[n_rows] = skia_cpu
-        if (cpu != "") row_skia[n_rows] = cpu
-        lim = field(line, "skia_cache_limit_mb")
-        row_limit[n_rows] = skia_limit
-        if (lim != "") row_limit[n_rows] = lim
+        row_skia[n_rows] = field(line, "skia_cpu_cache_mb")
+        row_limit[n_rows] = field(line, "skia_cache_limit_mb")
         row_key[n_rows] = "round=" round " " phase
         row_widened[n_rows] = field(line, "widened_by")
         if (phase == "settled") settled_rounds++

@@ -2,8 +2,6 @@ package dev.darkpyonix.composerust.test
 
 import dev.darkpyonix.composerust.foundation.CursorKeywordIcon
 import dev.darkpyonix.composerust.foundation.cursorIconOf
-import dev.darkpyonix.composerust.ui.platform.PointerShape
-import dev.darkpyonix.composerust.ui.platform.nearestPointerShape
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -12,8 +10,7 @@ import org.thisisthepy.compose.window.CursorShape
 
 /**
  * A node's `Cursor` reaches the window as the fork's [CursorShape], whose table holds
- * every keyword's closest shape on Windows, X11 and AppKit. A window that cannot set a shape by
- * keyword yet takes the nearest of the few shapes every desktop window here knows.
+ * every keyword's closest shape on Windows, X11 and AppKit.
  */
 class CursorKeywordTest {
 
@@ -41,17 +38,5 @@ class CursorKeywordTest {
     fun nfr7_a_cursor_value_past_the_list_sets_nothing() {
         assertNull(cursorIconOf(36))
         assertNull(cursorIconOf(-1))
-    }
-
-    @Test
-    fun fr47_a_window_without_keywords_takes_the_nearest_shape() {
-        assertEquals(PointerShape.HAND, nearestPointerShape(CursorShape.Pointer))
-        assertEquals(PointerShape.HAND, nearestPointerShape(CursorShape.Grab))
-        assertEquals(PointerShape.TEXT, nearestPointerShape(CursorShape.Text))
-        assertEquals(PointerShape.CROSSHAIR, nearestPointerShape(CursorShape.Crosshair))
-        assertEquals(PointerShape.RESIZE_LEFT_RIGHT, nearestPointerShape(CursorShape.ColResize))
-        assertEquals(PointerShape.RESIZE_UP_DOWN, nearestPointerShape(CursorShape.RowResize))
-        assertEquals(PointerShape.ARROW, nearestPointerShape(CursorShape.Wait))
-        for (shape in CursorShape.entries) nearestPointerShape(shape)
     }
 }

@@ -4,7 +4,7 @@
 # The renderer's Kotlin is inside the crate, and a published crate carries it.
 #
 # Android is the one platform where the Kotlin cannot be frozen ahead of time. The desktop
-# ships a native-image shared library and iOS a Kotlin/Native archive; Android runs on ART
+# and iOS ship a Kotlin/Native archive; Android runs on ART
 # and the Kotlin is compiled by the application's own Gradle build, so it has to arrive as
 # source. dx's template takes Maven coordinates and nothing else for dependencies, so a
 # compiled artifact could not be handed over even if one were built.

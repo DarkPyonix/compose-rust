@@ -6636,9 +6636,9 @@ impl BoundaryParam {
 
 /// One logical boundary operation, stated without saying which side calls it.
 ///
-/// `symbol` is the Host's C export. Every platform binding, the GraalVM function
-/// declarations, the Android shims and the browser's imports and trampoline, is a rendering
-/// of this table, which is why none of them is written by hand.
+/// `symbol` is the Host's C export. Every platform binding, the Linux renderer's
+/// references, the Android shims and the browser's imports and trampoline, is a rendering of
+/// this table, which is why none of them is written by hand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BoundaryOp {
     /// Direction-neutral name, in PascalCase.

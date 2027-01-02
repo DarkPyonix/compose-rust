@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The renderer's macos, desktop and linux modules ask for Compose and skiko artifacts that only
+# The renderer's macos and linux modules ask for Compose and skiko artifacts that only
 # the fork publishes, and only to the local Maven repository (renderer/scripts/build-compose.sh,
 # scripts/publish-skiko-awt.sh). When a build script runs the Kotlin toolchain before they are
 # there, the toolchain tries to download them, fails, and records the failure in its own cache.
@@ -14,7 +14,7 @@
 #   empty or partial  the script fails, names the publish command, and calls nothing
 #   complete          the script gets as far as the toolchain wrapper
 #
-# The scripts that cannot run here (the Windows PowerShell build, the repository gate and the
+# The scripts that cannot run here (the repository gate and the
 # screenshot run, which start with cargo) are checked for the order of their lines instead.
 set -euo pipefail
 
@@ -62,10 +62,8 @@ fork_files() {
 
 # A copy of the tree with the scripts under test and stubs for everything they would reach.
 tree="$work/tree"
-mkdir -p "$tree/renderer/desktop/scripts" "$tree/renderer/desktop/c" "$tree/renderer/scripts" \
-    "$tree/scripts" "$tree/bin" "$tree/fork/extended/window/graalvm/graalvm-macos/native" \
-    "$tree/fork/extended/window/graalvm/graalvm-linux/c" \
-    "$tree/fork/extended/window/linux-shared/c"
+mkdir -p "$tree/renderer/desktop/scripts" "$tree/renderer/scripts" "$tree/scripts" "$tree/bin" \
+    "$tree/fork/extended/window"
 cp "$repo"/renderer/desktop/scripts/*.sh "$tree/renderer/desktop/scripts/"
 cp "$repo/renderer/scripts/build-compose.sh" "$tree/renderer/scripts/"
 cp "$repo/renderer/scripts/require-symlinks.sh" "$tree/renderer/scripts/"
@@ -77,16 +75,10 @@ cp "$repo/renderer/scripts/fork-revision.sh" "$tree/renderer/scripts/"
 # The build scripts choose the web content variant first, before anything else runs.
 [[ -f "$repo/renderer/scripts/webview-variant.sh" ]] &&
     cp "$repo/renderer/scripts/webview-variant.sh" "$tree/renderer/scripts/"
-for module in macos desktop linux; do
+for module in macos linux; do
     mkdir -p "$tree/renderer/$module"
     cp "$repo/renderer/$module/module.yaml" "$tree/renderer/$module/"
 done
-touch "$tree/renderer/desktop/c/renderer_entry.c" "$tree/renderer/desktop/c/macos_main_thread.m" \
-    "$tree/renderer/desktop/c/macos_notifications.m" \
-    "$tree/fork/extended/window/graalvm/graalvm-macos/native/appkit_window.m" \
-    "$tree/fork/extended/window/graalvm/graalvm-linux/c/x11_window.c" \
-    "$tree/fork/extended/window/linux-shared/c/x11_native_views.c"
-
 calls="$work/calls"
 stub() {
     printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1"
@@ -99,18 +91,13 @@ stub "$tree/bin/uname" 'case "${1:-}" in -m) echo "$FAKE_ARCH" ;; *) echo "$FAKE
 for tool in xcode-select xcrun cc nm readelf unzip pkg-config fc-match; do
     stub "$tree/bin/$tool" 'exit 0'
 done
-graal="$work/graalvm"
-mkdir -p "$graal/bin" "$graal/lib/static/darwin-arm64"
-stub "$graal/bin/native-image" 'echo "native-image 25.0.1 2025-10-21"'
-touch "$graal/lib/static/darwin-arm64/libawt_lwawt.a" "$graal/lib/libnative-image-agent.so"
-
 # run <script> <os> <arch> <home>: runs one script in the copy, and leaves what it printed in
 # $work/out and what it called in $calls.
 run() {
     rm -f "$calls"
     touch "$calls"
     local status=0
-    HOME="$4" PATH="$tree/bin:$PATH" FAKE_OS="$2" FAKE_ARCH="$3" GRAALVM_HOME="$graal" \
+    HOME="$4" PATH="$tree/bin:$PATH" FAKE_OS="$2" FAKE_ARCH="$3" \
         DISPLAY=:99 bash "$tree/renderer/desktop/scripts/$1" > "$work/out" 2>&1 || status=$?
     return "$status"
 }
@@ -131,11 +118,7 @@ home_with() {
 # script | os | arch | module | target variant | the publish command it must name
 cases=(
     "build-macos.sh|Darwin|arm64|macos|macosarm64|build-compose.sh --target macosArm64"
-    "build-native.sh|Darwin|arm64|desktop|desktop|build-compose.sh --target desktop"
-    "collect-metadata.sh|Darwin|arm64|desktop|desktop|build-compose.sh --target desktop"
     "build-linux.sh|Linux|x86_64|linux||build-compose.sh --target linux"
-    "build-native-linux.sh|Linux|x86_64|desktop|desktop|build-compose.sh --target desktop"
-    "collect-metadata-linux.sh|Linux|x86_64|desktop|desktop|build-compose.sh --target desktop"
 )
 
 for case_line in "${cases[@]}"; do
@@ -197,7 +180,6 @@ check_order() {
         fail "$file checks the fork's artifacts on line $check_line, after the toolchain runs on line $amper_line"
     fi
 }
-check_order renderer/desktop/scripts/build-native-windows.ps1 'PublishWindow|KotlinWrapper[^=]*(run|build)'
 check_order scripts/check.sh 'publish-window\.sh"|\./kotlin (build|test)'
 check_order scripts/sample-shots.sh '\./kotlin (build|test|run)'
 

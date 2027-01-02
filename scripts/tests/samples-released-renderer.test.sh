@@ -2,7 +2,7 @@
 # The sample build takes the renderer of the release for its crate version on every desktop
 # platform, Windows included, and builds it only when the release does not carry it. For
 # Windows that needs the release's windows-x64 tarball to be the Kotlin/Native static kit,
-# so this also checks that a tag releases that kit and not the GraalVM DLL.
+# so this also checks that a tag releases that kit and not a renderer DLL.
 #
 # Reads the workflows as text and runs .github/scripts/windows-renderer-is-static.sh on
 # tarballs made here. Builds nothing.
@@ -33,23 +33,23 @@ step() { awk -v name="      - name: $2" '
     on { print }' "$1"; }
 
 nfr15_windows_kit_tarball_is_recognised() {
-    local kit="$work/kit" graal="$work/graal"
-    mkdir -p "$kit/native" "$kit/gcc" "$kit/skiko" "$graal/bin" "$graal/include"
+    local kit="$work/kit" other="$work/other"
+    mkdir -p "$kit/native" "$kit/gcc" "$kit/skiko" "$other/bin" "$other/include"
     touch "$kit/libcompose_rust_renderer.a" "$kit/libcompose_rust_renderer_api.h" \
         "$kit/schema-hash.txt" "$kit/native/dxc-windows-native.lib" "$kit/skiko/skia.lib"
-    touch "$graal/bin/compose_rust_renderer.dll" "$graal/include/compose_rust_renderer.h" \
-        "$graal/awt.dll"
+    touch "$other/bin/compose_rust_renderer.dll" "$other/include/compose_rust_renderer.h" \
+        "$other/awt.dll"
     tar -czf "$work/kit.tar.gz" -C "$kit" .
-    tar -czf "$work/graal.tar.gz" -C "$graal" .
+    tar -czf "$work/other.tar.gz" -C "$other" .
     echo "not a tarball" > "$work/broken.tar.gz"
 
     local out
     out="$("$is_static" "$work/kit.tar.gz" 2>/dev/null)"
     [[ "$out" == "windows_static=true" ]] && ok "the static kit is taken" \
         || fail "the static kit gave: $out"
-    out="$("$is_static" "$work/graal.tar.gz" 2>/dev/null)"
-    [[ "$out" == "windows_static=false" ]] && ok "a GraalVM tarball is not taken" \
-        || fail "a GraalVM tarball gave: $out"
+    out="$("$is_static" "$work/other.tar.gz" 2>/dev/null)"
+    [[ "$out" == "windows_static=false" ]] && ok "a tarball with a DLL instead is not taken" \
+        || fail "a tarball with a DLL instead gave: $out"
     out="$("$is_static" "$work/broken.tar.gz" 2>/dev/null)"
     [[ "$out" == *"windows_static=false"* && "$out" == *"::warning"* ]] \
         && ok "an unreadable tarball is not taken, and says so" \
@@ -158,15 +158,6 @@ nfr15_tag_releases_the_windows_static_kit() {
     grep -q 'Windows is left out of a tag' "$native" \
         && fail "a tag still leaves Windows out of the one-executable check" \
         || ok "a tag checks Windows as one executable"
-    # Windows distribution is the Kotlin/Native static kit only: the obsolete GraalVM
-    # windows job is gone from test-native-renderer.yml and from release.needs.
-    local graalvm_job
-    graalvm_job="$(job "$native" windows)"
-    [[ -z "$graalvm_job" ]] && ok "the obsolete GraalVM windows job is removed" \
-        || fail "test-native-renderer.yml still carries a GraalVM windows job"
-    job "$native" release | grep >/dev/null -cE '^    needs: \[.*(, |\[)windows(,|\])' \
-        && fail "the release job still waits on the obsolete GraalVM windows job" \
-        || ok "the release job does not wait on a GraalVM windows job"
     step "$windows_static" 'Package the kit the way the release carries it' \
         | grep >/dev/null -cF "!startsWith(github.ref, 'refs/tags/v')" \
         && fail "windows-static does not package the kit on a tag" \

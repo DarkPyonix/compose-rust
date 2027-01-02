@@ -126,8 +126,8 @@ done
 [[ "$(on all,measure)" == "$every_job" && "$(measures all,measure)" == true ]] &&
     ok "all,measure is every job with the timings on" || fail "all,measure ran $(on all,measure), measure=$(measures all,measure)"
 [[ "$(measures fast)" == false ]] && ok "fast leaves the resize timings off" || fail "fast measured"
-[[ "$(on fast)" == "test test_graalvm_renderer test_windows_c " ]] &&
-    ok "fast is the tests, the GraalVM renderer smoke and the Windows C compile" || fail "fast ran $(on fast)"
+[[ "$(on fast)" == "test test_windows_c " ]] &&
+    ok "fast is the tests and the Windows C compile" || fail "fast ran $(on fast)"
 [[ "$(on 'test_windows_c, test')" == "test test_windows_c " ]] &&
     ok "a list runs exactly the jobs it names" || fail "the list ran $(on 'test_windows_c, test')"
 [[ "$(on test_samples)" == "test_samples windows_static_kit " ]] &&

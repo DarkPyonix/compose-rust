@@ -10,7 +10,7 @@ import kotlin.math.roundToInt
 
 // The Compose fork's window modules put an entry menu up as the operating system's own
 // (`org.thisisthepy.compose.window.PopupMenuEntry`): `NSMenu` on macOS and
-// `TrackPopupMenuEx` on Windows, on the Kotlin/Native windows and the GraalVM ones alike. The
+// `TrackPopupMenuEx` on Windows. The
 // fork's list has the shape of [OsMenuEntry] and its anchor the space of [OsMenuRequest.anchor],
 // so the four [BlockingOsMenu]s over it share this mapping and differ only in the call.
 

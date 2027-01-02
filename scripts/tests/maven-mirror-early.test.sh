@@ -15,7 +15,7 @@ check() { if [ "$1" -eq 0 ]; then echo "ok   - $2"; else echo "FAIL - $2"; failu
 
 # What runs Gradle: Gradle and the Kotlin toolchain wrapper (Amper runs on Gradle's resolver),
 # the fork's Compose and skiko builds, and every repository script that calls one of those.
-gradle_re='(\./kotlin[[:space:]]|KOTLIN_WRAPPER|gradlew|(^|[[:space:]/])gradle[[:space:]]|build-compose\.sh([[:space:]]|$)|publish-window\.sh|publish-skiko-awt\.sh|build-(macos|linux|windows|ios|native|native-linux)\.sh|renderer_script|scripts/check\.sh|sample-shots\.sh|build-sample-pages\.sh|build-sample-apks\.sh|build-native-windows\.ps1|kotlin\.bat|test-boundary\.sh|web/scripts/serve\.sh)'
+gradle_re='(\./kotlin[[:space:]]|KOTLIN_WRAPPER|gradlew|(^|[[:space:]/])gradle[[:space:]]|build-compose\.sh([[:space:]]|$)|publish-window\.sh|publish-skiko-awt\.sh|build-(macos|linux|windows|ios)\.sh|renderer_script|scripts/check\.sh|sample-shots\.sh|build-sample-pages\.sh|build-sample-apks\.sh|kotlin\.bat|test-boundary\.sh|web/scripts/serve\.sh)'
 # Lines that name one of those without running it: cache keys, reading a pin, messages.
 mention_re='(hashFiles|sed -n|echo |key:)'
 

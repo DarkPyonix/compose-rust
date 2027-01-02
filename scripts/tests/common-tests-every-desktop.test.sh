@@ -26,8 +26,8 @@ files=(
 # and only the Linux window keeps the buttons it told the scene about here.
 files_of() {
     case "$1" in
-        linux) echo FrameWakeTest.kt WindowTextScaleTest.kt HeldButtonsTest.kt ;;
-        windows) echo FrameWakeTest.kt WindowTextScaleTest.kt ;;
+        linux) echo WindowTextScaleTest.kt HeldButtonsTest.kt ;;
+        windows) echo WindowTextScaleTest.kt ;;
     esac
 }
 
@@ -42,6 +42,16 @@ for renderer in macos linux windows; do
         fi
     done
 done
+
+# The JVM has no window loop to wake, so this one is the Linux renderer's own file, and the
+# Windows renderer runs it as well.
+if [[ -f "$repo_root/renderer/linux/test/FrameWakeTest.kt" && ! -L "$repo_root/renderer/linux/test/FrameWakeTest.kt" &&
+      "$(readlink "$repo_root/renderer/windows/test/FrameWakeTest.kt")" == "../../linux/test/FrameWakeTest.kt" ]]; then
+    echo "ok    the linux and windows renderers run FrameWakeTest.kt"
+else
+    echo "FAIL  the linux and windows renderers do not both run FrameWakeTest.kt"
+    failures=$((failures + 1))
+fi
 
 if (( failures > 0 )); then exit 1; fi
 echo "all passed"

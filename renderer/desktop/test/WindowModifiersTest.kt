@@ -11,13 +11,12 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.ui.SceneFrames
-import dev.darkpyonix.composerust.ui.platform.NativePlatformContext
-import dev.darkpyonix.composerust.ui.platform.NativeSemantics
-import dev.darkpyonix.composerust.ui.platform.NativeTextInput
 import dev.darkpyonix.composerust.ui.platform.WindowModifiers
 import dev.darkpyonix.composerust.ui.platform.receive
 import kotlin.test.Test
@@ -37,16 +36,16 @@ import org.thisisthepy.compose.window.WindowEvent
  */
 class WindowModifiersTest {
 
-    /** A scene standing on [NativePlatformContext], as the native windows build theirs. */
+    /** A scene that is told the modifiers as the native windows tell theirs. */
     private class Window {
         val modifiers = WindowModifiers()
-        val context = NativePlatformContext(
-            size = { IntSize(100, 100) },
-            textInput = NativeTextInput(),
-            semantics = NativeSemantics { },
-            setCursor = { },
-            keyboardModifiers = { modifiers.value },
-        )
+        val context = object : PlatformContext by PlatformContext.Empty() {
+            override val windowInfo = object : WindowInfo {
+                override val isWindowFocused get() = true
+                override val containerSize get() = IntSize(100, 100)
+                override val keyboardModifiers get() = modifiers.value
+            }
+        }
         val frames = SceneFrames(
             density = Density(1f),
             size = IntSize(100, 100),

@@ -8,8 +8,8 @@ import dev.darkpyonix.composerust.runtime.clampZoomLevel
 // `$XDG_CONFIG_HOME/<app>/` on Linux. macOS keeps it in the user defaults instead, which
 // are already per application.
 //
-// Shared by the native image's windows and the Kotlin/Native Linux window through a
-// symlink. What reads and writes a file differs between the two, so that is handed in.
+// Shared by both windows through a symlink. What reads and writes a file differs between the
+// two, so that is handed in.
 
 /**
  * A zoom level kept in one file, as the decimal number and nothing else.

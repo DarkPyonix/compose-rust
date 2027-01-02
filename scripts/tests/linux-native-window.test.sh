@@ -32,7 +32,6 @@ definition="$fork_window/native/linux/cinterop/x11.def"
 sync_source="$fork_window/common/src/org/thisisthepy/compose/window/ResizeSync.kt"
 log_source="$fork_window/common/src/org/thisisthepy/compose/window/WindowEventLog.kt"
 frames_source="$fork_window/common/src/org/thisisthepy/compose/window/WindowFrames.kt"
-model="$renderer/desktop/src/X11Window.kt"
 staticlib="$renderer/staticlib-linux/module.yaml"
 compose_script="$renderer/scripts/build-compose.sh"
 compose_changes="$renderer/scripts/compose-fork.changes"
@@ -45,7 +44,7 @@ fail() {
 }
 
 for file in "$project" "$module" "$host_window" "$window" "$surface" "$entry" "$definition" \
-            "$sync_source" "$log_source" "$frames_source" "$model" "$staticlib" \
+            "$sync_source" "$log_source" "$frames_source" "$staticlib" \
             "$compose_script" "$compose_changes"; do
     [[ -f "$file" ]] || fail "missing $file"
 done
@@ -78,12 +77,6 @@ if grep -q 'linuxArm64' "$module" && [[ "$x64_modules" != "$arm64_modules" ]]; t
 fi
 grep -Fq 'mavenLocal' "$module" ||
     fail "the linux module does not read the local Maven repository, which is the only place the patched Compose for this target is"
-
-# Nothing of GraalVM may reach a Kotlin/Native module: the annotations are not on its classpath and
-# there is no isolate for them to describe.
-for source in "$renderer"/linux/src/*.kt "$fork_window"/native/linux/src/*.kt; do
-    absent 'org\.graalvm' "$source" "Kotlin/Native has no native-image annotations"
-done
 
 # ---------------------------------------------------------------------------
 # One copy of the interpreter, reached the way macOS reaches it.
@@ -265,8 +258,6 @@ fi
 # ---------------------------------------------------------------------------
 
 for call in 'work.runPending()' '.needsFrame()' 'semantics.pushIfChanged(scene.density.density, afterDrawing'; do
-    grep -Fq "$call" "$model" ||
-        fail "X11Window.kt no longer does '$call', so this test is comparing against nothing"
     grep -Fq "$call" "$host_window" || fail "the Linux window does not do '$call' per frame"
 done
 grep -Fq 'while (!x11.isClosed)' "$host_window" ||

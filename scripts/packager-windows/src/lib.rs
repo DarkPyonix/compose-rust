@@ -1,7 +1,7 @@
 //! Packages a compose-rust desktop application as MSIX.
 //!
 //! The input is what a release build already produces: one executable, or a directory
-//! holding the executable with the renderer beside it. The output is a package the
+//! holding the executable and the files it needs beside it. The output is a package the
 //! Microsoft Store accepts for submission and a bundle wrapping it. Name, publisher, description,
 //! icon and version come from the application's own `Dioxus.toml` and `Cargo.toml`.
 //!
@@ -46,9 +46,8 @@ impl std::error::Error for Error {}
 pub enum Payload {
     /// One self-contained executable, placed at the root of the package.
     Executable(PathBuf),
-    /// A directory copied whole, with the executable at `executable` inside it. This is
-    /// the shape a build with the renderer beside the program has (`bin\app.exe` next
-    /// to the renderer DLL, `lib` next to `bin`).
+    /// A directory copied whole, with the executable at `executable` inside it, for an
+    /// application that ships files beside its program.
     Directory { root: PathBuf, executable: PathBuf },
 }
 

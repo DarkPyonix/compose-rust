@@ -29,7 +29,6 @@ import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNodeObserver
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
-import dev.darkpyonix.composerust.ui.platform.HostCallException
 
 private const val COLUMN = 1
 private const val LEFT = 2
@@ -172,7 +171,7 @@ class InterpreterTest {
             onProtocolError = { error -> reported += error }
             try {
                 val connection = FakeHostConnection(twoTextColumn() + Mutation.Remove(999))
-                connection.respondWith { throw HostCallException("host rejected the report") }
+                connection.respondWith { throw IllegalStateException("host rejected the report") }
                 setContent { ComposeRustContent(rememberComposeRustHost(connection)) }
                 waitForIdle()
 
@@ -211,7 +210,7 @@ class InterpreterTest {
                 // What the Rust Host does with a report: no handler owns it, so it is refused.
                 connection.respondWith { event ->
                     if (event is HostEvent.ProtocolError) {
-                        throw HostCallException("compose_rust_host_dispatch_event returned -1")
+                        throw IllegalStateException("compose_rust_host_dispatch_event returned -1")
                     }
                     HostResponse()
                 }

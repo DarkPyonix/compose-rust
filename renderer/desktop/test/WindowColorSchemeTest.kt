@@ -10,13 +10,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * Whether the native image's AppKit window is put on the colour scheme the application's
- * theme resolves to, which is what the material behind the scene is drawn in.
+ * Whether a window is put on the colour scheme the application's theme resolves to, which is
+ * what its frame and the material behind the scene are drawn in.
  *
- * The window backs the scene with an `NSVisualEffectView` that takes light or dark from
- * the window's appearance and knows nothing of the theme. Never told, a light theme on a
- * Mac set to dark came out grey. The window itself is the fork's and is checked there; what
- * is checked here is which code it is handed and when.
+ * The window takes light or dark from what it is given and knows nothing of the theme. Never
+ * told, a light theme on a system set to dark came out grey. The window itself is the fork's and
+ * is checked there; what is checked here is which code it is handed and when.
  */
 class WindowColorSchemeTest {
     private fun theme(scheme: ColorScheme) =
@@ -24,8 +23,8 @@ class WindowColorSchemeTest {
 
     @Test
     fun fr29_light_theme_asks_the_window_for_aqua() {
-        // The fork's window reads one as Aqua and two as DarkAqua; anything else is nil,
-        // which follows the system.
+        // The fork's window reads one as light and two as dark; anything else follows the
+        // system.
         assertEquals(1, windowAppearanceCode(ColorScheme.Light))
     }
 

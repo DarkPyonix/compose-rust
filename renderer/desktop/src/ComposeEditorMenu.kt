@@ -3,8 +3,6 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.foundation.ContextMenuState
-import androidx.compose.foundation.LocalContextMenuData
-import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.LocalTextContextMenu
@@ -19,7 +17,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import dev.darkpyonix.composerust.foundation.LocalOsMenuPresenter
 import dev.darkpyonix.composerust.foundation.code.EditorMenuAction
 import dev.darkpyonix.composerust.foundation.code.EditorMenuRequest
 import dev.darkpyonix.composerust.foundation.code.EditorMenuState
@@ -27,20 +24,14 @@ import dev.darkpyonix.composerust.foundation.code.platformEditorMenu
 import kotlinx.coroutines.flow.first
 
 /**
- * Gives every code editor of a JVM or native-image window its menu.
+ * Gives every code editor of the JVM development shell its menu.
  *
  * Compose for the desktop has two more places than the other targets where an application can
- * say what a text menu is, and one where it adds entries. Where any of them is used, the
- * editor's menu goes through them; otherwise it is the window's, as on the other targets.
+ * say what a text menu is, and one where it adds entries. The editor's menu goes through them,
+ * as the menu of a text field in that window does.
  */
 internal fun installDesktopEditorMenu() {
-    platformEditorMenu = { state ->
-        val representation = LocalContextMenuRepresentation.current
-        val windows = representation is NativeContextMenuRepresentation || representation is OsMenuContextMenuRepresentation
-        val untouched = windows && LocalOsMenuPresenter.current != null &&
-            LocalTextContextMenu.current === TextContextMenu.Default && LocalContextMenuData.current == null
-        if (untouched) PresentedEditorMenu(state) else ComposeEditorMenu(state)
-    }
+    platformEditorMenu = { state -> ComposeEditorMenu(state) }
 }
 
 /** The editor's entries in the text menu Compose, or the application, has in effect. */

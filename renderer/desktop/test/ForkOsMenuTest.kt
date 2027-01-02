@@ -32,7 +32,7 @@ import kotlin.test.assertSame
 /**
  * The OS menus of the macOS and Windows windows go up through the Compose fork's
  * `PopupMenuEntry` list: [forkPopupMenuEntries] and [forkPopupMenuAnchor] are the
- * whole translation, shared by the Kotlin/Native and GraalVM windows of both systems.
+ * whole translation, shared by the windows of both systems.
  */
 @OptIn(InternalComposeUiApi::class)
 class ForkOsMenuTest {

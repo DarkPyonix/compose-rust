@@ -5,20 +5,10 @@
 
 package dev.darkpyonix.composerust.test
 
-import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLocalization
-import androidx.compose.ui.platform.PlatformLocalization
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -30,11 +20,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.foundation.DRAWN_OS_MENU_POPUP_TAG
 import dev.darkpyonix.composerust.foundation.DrawnOsMenuHost
 import dev.darkpyonix.composerust.foundation.DrawnOsMenuPresenter
@@ -50,30 +37,9 @@ import dev.darkpyonix.composerust.foundation.OsMenuResult
 import dev.darkpyonix.composerust.foundation.drawnOsMenuEntryTestTag
 import dev.darkpyonix.composerust.foundation.drawnOsMenuPopupTestTag
 import dev.darkpyonix.composerust.foundation.normalizeOsMenu
-import dev.darkpyonix.composerust.protocol.ColorScheme
-import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.IconRole
-import dev.darkpyonix.composerust.protocol.Mutation
-import dev.darkpyonix.composerust.protocol.PropertyKind
-import dev.darkpyonix.composerust.protocol.PropertyValue
-import dev.darkpyonix.composerust.protocol.Theme
-import dev.darkpyonix.composerust.protocol.WidgetKind
-import dev.darkpyonix.composerust.runtime.ComposeRustContent
-import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
-import dev.darkpyonix.composerust.tooling.FakeHostConnection
-import dev.darkpyonix.composerust.ui.node.nodeTestTag
-import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
-import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
-import dev.darkpyonix.composerust.ui.platform.NativeContextMenuRepresentation
-import dev.darkpyonix.composerust.ui.platform.NativeMenuEntry
-import dev.darkpyonix.composerust.ui.platform.OsMenuContextMenuRepresentation
-import dev.darkpyonix.composerust.ui.platform.PasteboardClipboard
-import dev.darkpyonix.composerust.ui.platform.WindowClipboardImpl
-import dev.darkpyonix.composerust.ui.platform.WindowClipboardManager
-import dev.darkpyonix.composerust.ui.platform.toOsMenuEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -319,87 +285,6 @@ class DrawnOsMenuTest {
         waitForIdle()
 
         assertEquals(listOf<OsMenuResult>(OsMenuResult.Chosen(listOf(3))), results)
-        assertTrue(onAllNodes(hasTestTag(DRAWN_OS_MENU_POPUP_TAG)).fetchSemanticsNodes().isEmpty())
-    }
-
-    @Suppress("DEPRECATION")
-    @Test
-    fun fr33_2_linux_drawn_text_context_menu_matches_os_menu_entry_list() = runComposeUiTest {
-        var backing: String? = "clip text"
-        val pasteboard = PasteboardClipboard(readText = { backing }, writeText = { backing = it })
-        val clipboard = WindowClipboardImpl(pasteboard)
-        val clipboardManager = WindowClipboardManager(pasteboard)
-        val nativeCaptured = mutableListOf<List<OsMenuEntry>>()
-        val fakeOsPresenter = FakeOsMenuPresenter()
-        val drawnPresenter = DrawnOsMenuPresenter()
-        var localization: PlatformLocalization? = null
-        val frames = FrameRequestSource()
-        val batch = listOf(
-            Mutation.SetTheme(Theme(DesignSystem.Material3, DesignSystem.Material3, ColorScheme.Light, false)),
-            Mutation.Create(1, WidgetKind.Column),
-            Mutation.Insert(0, 1, 0),
-            Mutation.Create(2, WidgetKind.TextField),
-            Mutation.SetProp(2, PropertyKind.Text, PropertyValue.Text("hello world")),
-            Mutation.Insert(1, 2, 0),
-        )
-        val connection = FakeHostConnection(batch)
-        var mode by mutableIntStateOf(0) // 0 = native, 1 = fakeOs, 2 = drawn
-
-        val nativeRepr = NativeContextMenuRepresentation { entries ->
-            nativeCaptured += normalizeOsMenu(entries.mapIndexed { idx, entry -> entry.toOsMenuEntry(idx) })
-            -1
-        }
-        val fakeOsRepr = OsMenuContextMenuRepresentation(fakeOsPresenter)
-        val drawnRepr = OsMenuContextMenuRepresentation(drawnPresenter)
-
-        setContent {
-            localization = LocalLocalization.current
-            DrawnOsMenuHost(drawnPresenter) {
-                CompositionLocalProvider(
-                    LocalFrameRequests provides frames,
-                    LocalDensity provides Density(1f),
-                    LocalClipboard provides clipboard,
-                    LocalClipboardManager provides clipboardManager,
-                    LocalContextMenuRepresentation provides when (mode) {
-                        0 -> nativeRepr
-                        1 -> fakeOsRepr
-                        else -> drawnRepr
-                    },
-                ) {
-                    ComposeRustContent(rememberComposeRustHost(connection), Modifier.fillMaxSize())
-                }
-            }
-        }
-        waitForIdle()
-        val strings = assertNotNull(localization)
-
-        // 1. Capture native menu entry list.
-        onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
-        waitForIdle()
-
-        // 2. Capture OsMenuPresenter entry list via FakeOsMenuPresenter.
-        mode = 1
-        waitForIdle()
-        onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
-        waitForIdle()
-        val fakeEntries = fakeOsPresenter.last.request.entries
-        fakeOsPresenter.dismiss()
-        waitForIdle()
-
-        // 3. Open in DrawnOsMenuPresenter and compare normalized entries.
-        mode = 2
-        waitForIdle()
-        onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
-        waitForIdle()
-
-        assertEquals(nativeCaptured.last(), fakeEntries)
-        assertEquals(nativeCaptured.last(), drawnPresenter.normalizedEntries)
-        onNodeWithTag(DRAWN_OS_MENU_POPUP_TAG).assertIsDisplayed()
-        onNodeWithText(strings.paste).assertIsDisplayed()
-
-        // Dismiss the drawn context menu cleanly.
-        drawnPresenter.dismiss()
-        waitForIdle()
         assertTrue(onAllNodes(hasTestTag(DRAWN_OS_MENU_POPUP_TAG)).fetchSemanticsNodes().isEmpty())
     }
 }

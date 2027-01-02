@@ -53,8 +53,7 @@ import x11.XSync
 /**
  * The reader's text size for this window, read from what the desktop publishes to X clients.
  *
- * The same reading the native image's window does, through Xlib directly rather than through
- * C of ours; what the bytes mean is [linuxTextScale]'s, shared with that window.
+ * Read through Xlib directly; what the bytes mean is [linuxTextScale]'s.
  */
 internal fun nativeLinuxTextScale(): () -> Float {
     val watch = X11TextSettingsWatch()

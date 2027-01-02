@@ -5,7 +5,7 @@ import platform.Foundation.NSLog
 /**
  * The handful of JVM names the interpreter sources use, supplied for Kotlin/Native.
  *
- * The interpreter is written once, for the desktop native image, and compiled unchanged
+ * The interpreter is written once, in `desktop/src/`, and compiled unchanged
  * for iOS through the symlinks in `src/shared/`. It is ordinary Compose code apart from
  * these names, which Kotlin/Native has no equivalent for.
  *

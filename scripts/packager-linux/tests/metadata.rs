@@ -411,9 +411,9 @@ fn fr22_6_3_apprun_starts_the_payload_from_the_mount_point() {
     let script = apprun(&meta());
     assert!(script.starts_with("#!/bin/sh\n"));
     assert!(script.contains("APPDIR=\"${APPDIR:-$(dirname \"$(readlink -f \"$0\")\")}\"\n"));
-    assert!(script.contains(
-        "LD_LIBRARY_PATH=\"$APPDIR/usr/lib/sample-calculator/lib:$APPDIR/usr/lib/sample-calculator${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\nexport LD_LIBRARY_PATH\n"
-    ));
+    // The renderer is inside the executable, so nothing here changes where libraries are
+    // looked for, and no program the application starts inherits such a change.
+    assert!(!script.contains("LD_LIBRARY_PATH"), "{script}");
     assert!(
         script.ends_with("exec \"$APPDIR/usr/lib/sample-calculator/sample-calculator\" \"$@\"\n")
     );
@@ -436,7 +436,7 @@ fn fr22_6_3_appdir_holds_entry_icon_metainfo_and_payload() {
     std::fs::create_dir_all(&payload).unwrap();
     std::fs::write(payload.join("sample-calculator"), b"#!/bin/sh\necho hi\n").unwrap();
     std::fs::create_dir_all(payload.join("lib")).unwrap();
-    std::fs::write(payload.join("lib/libcompose_rust_renderer.so"), b"\x7fELF").unwrap();
+    std::fs::write(payload.join("lib/data.bin"), b"beside").unwrap();
     let icon_path = dir.join("icon.png");
     std::fs::write(&icon_path, png(256)).unwrap();
     let icons = vec![Icon::classify(&icon_path, &png(256)).unwrap()];
@@ -459,7 +459,7 @@ fn fr22_6_3_appdir_holds_entry_icon_metainfo_and_payload() {
         "usr/share/metainfo/dev.example.Calculator.appdata.xml",
         "usr/share/icons/hicolor/256x256/apps/dev.example.Calculator.png",
         "usr/lib/sample-calculator/sample-calculator",
-        "usr/lib/sample-calculator/lib/libcompose_rust_renderer.so",
+        "usr/lib/sample-calculator/lib/data.bin",
     ] {
         assert!(out.join(path).is_file(), "missing {path}");
     }
@@ -598,12 +598,8 @@ fn fr22_6_9_flatpak_manifest_for_a_prebuilt_archive() {
         assert!(text.contains(expected), "missing {expected} in\n{text}");
     }
     assert!(!text.contains("rust-stable"), "{text}");
-    // An executable without an rpath is pointed at the renderer beside it.
-    assert!(text.contains("\"name\": \"patchelf\""), "{text}");
-    assert!(
-        text.contains("readelf -d /app/lib/sample-calculator/sample-calculator | grep -qE '\\\\((RPATH|RUNPATH)\\\\)' || patchelf --set-rpath '$ORIGIN:$ORIGIN/lib' /app/lib/sample-calculator/sample-calculator"),
-        "{text}"
-    );
+    // The executable is installed as it was built: nothing rewrites it.
+    assert!(!text.contains("patchelf"), "{text}");
     assert!(!text.contains("cargo"), "{text}");
 }
 
@@ -645,20 +641,16 @@ fn fr22_6_9_flatpak_manifest_builds_from_source_offline() {
         "\"cargo --offline fetch --manifest-path Cargo.toml --verbose\"",
         "\"cargo --offline build --release --locked -p sample-calculator --bin sample-calculator --no-default-features 'it'\\\\''s'\"",
         "\"install -m755 target/release/sample-calculator /app/lib/sample-calculator/sample-calculator\"",
-        "\"mkdir -p /app/lib/sample-calculator/lib && if [ -d renderer/lib ]; then cp -a renderer/lib/. /app/lib/sample-calculator/lib/; else cp -a renderer/. /app/lib/sample-calculator/lib/; fi\"",
-        "\"name\": \"patchelf\"",
-        "\"buildsystem\": \"autotools\"",
-        "patchelf --set-rpath '$ORIGIN/lib' /app/lib/sample-calculator/sample-calculator",
         "\"--socket=wayland\"",
         "\"--socket=fallback-x11\"",
     ] {
         assert!(text.contains(expected), "missing {expected} in\n{text}");
     }
-    // patchelf is built before the application that needs it.
-    assert!(
-        text.find("\"name\": \"patchelf\"").unwrap()
-            < text.find("\"name\": \"sample-calculator\"").unwrap()
-    );
+    // The renderer is linked into the program, so it is not installed beside it and the
+    // executable is not rewritten.
+    for absent in ["patchelf", "/lib/sample-calculator/lib"] {
+        assert!(!text.contains(absent), "{absent} in\n{text}");
+    }
     // The vendored crates come before the build that needs them.
     assert!(
         text.find("cargo --offline fetch").unwrap() < text.find("cargo --offline build").unwrap()

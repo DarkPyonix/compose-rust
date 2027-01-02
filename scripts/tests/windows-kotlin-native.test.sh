@@ -47,12 +47,6 @@ grep -Fq 'mavenLocal' "$module" ||
 [[ "$(readlink "$renderer/staticlib-windows/src/WindowsEntryPoints.kt")" == "../../staticlib/src/IosEntryPoints.kt" ]] ||
     fail "staticlib-windows does not share the entry points every other Kotlin/Native renderer uses"
 
-for source in "$renderer"/windows/src/*.kt; do
-    if grep -q 'org\.graalvm' "$source"; then
-        fail "$(basename "$source") names GraalVM, which a Kotlin/Native module has not got"
-    fi
-done
-
 # ---------------------------------------------------------------------------
 # One copy of the interpreter, reached the way the other platforms reach it.
 # ---------------------------------------------------------------------------
@@ -145,26 +139,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# The native image's objects are compiled for the C runtime the image links.
-# ---------------------------------------------------------------------------
-
-# native-image links the DLL runtime, and the JDK's static libraries say so. Run 49114498739
-# stopped at LNK2038: win32_direct_manipulation.obj, compiled with cl.exe's default, recorded
-# the static one.
-compiles="$(grep -c -- '& cl\.exe /nologo /c ' "$renderer/desktop/scripts/build-native-windows.ps1" || true)"
-with_md="$(grep -c -- '& cl\.exe /nologo /c /O2 /MD ' "$renderer/desktop/scripts/build-native-windows.ps1" || true)"
-[[ "$compiles" -gt 0 && "$compiles" == "$with_md" ]] ||
-    fail "build-native-windows.ps1 compiles $compiles objects and $with_md of them for the DLL runtime (/MD)"
-
-# ---------------------------------------------------------------------------
 # Every source of the window's own that win32_window.c calls into is compiled and linked.
 # ---------------------------------------------------------------------------
 
 # win32_window.c reaches the window's other C and C++ files through their headers. One that
 # no build compiles links nothing until the very end: run 48726437673 stopped at the MSVC link
 # on six unresolved dxc_dm_* functions, because win32_direct_manipulation.cpp, new in the
-# pinned fork, was compiled by neither the static kit nor the native image.
-native_image_script="$renderer/desktop/scripts/build-native-windows.ps1"
+# pinned fork, was not compiled by the static kit.
 while IFS= read -r header; do
     stem="${header%.h}"
     for ext in c cpp; do
@@ -175,8 +156,6 @@ while IFS= read -r header; do
         # The archive is written by an llvm-ar script: from its "create" line to the "-M" that runs it.
         grep -q "$stem.obj" <(sed -n '/echo "create dxc-windows-native.lib"/,/"\$llvm_ar" -M/p' "$build_script") ||
             fail "build-windows.sh compiles $stem.$ext and leaves it out of dxc-windows-native.lib"
-        grep -q "\"$stem.$ext\"" "$native_image_script" ||
-            fail "win32_window.c includes $header and build-native-windows.ps1 does not compile $stem.$ext"
     done
 done < <(grep -oE '^#include "win32_[a-z_]+\.h"' "$window_c_dir/win32_window.c" | sed -E 's/^#include "(.*)"$/\1/' | sort -u)
 

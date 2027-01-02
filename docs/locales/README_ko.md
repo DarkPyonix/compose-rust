@@ -26,10 +26,8 @@ compose-rust는 네 가지를 합친 것입니다.
   제공합니다.
 - **웹뷰 없음, 동봉된 JVM 없음.** 데스크톱 애플리케이션은 시스템 라이브러리만 링크하는 실행 파일
   하나입니다. 0.0.2부터 macOS와 Linux(x64, arm64)는 Kotlin/Native 정적 아카이브를 내려받고,
-  빌드가 그것을 실행 파일 안에 링크합니다. CI가 세 대상 모두에서 그 결과를 확인합니다. Windows는
-  Kotlin/Native 정적 아카이브가 게시될 때까지 애플리케이션 옆에 놓이는 GraalVM 네이티브 이미지 공유
-  라이브러리를 내려받습니다([#24](https://github.com/DarkPyonix/compose-rust/issues/24)). 체크아웃에서
-  빌드하면 Windows Kotlin/Native 렌더러도 이미 MSVC가 링크한 실행 파일 하나가 됩니다.
+  빌드가 그것을 실행 파일 안에 링크합니다. CI가 세 대상 모두에서 그 결과를 확인합니다. Windows(x64)도
+  0.0.8부터 같은 것을 내려받고, MSVC가 실행 파일 하나로 링크합니다.
 
 ---
 
@@ -118,7 +116,7 @@ fn main() {
 |---|---|---|
 | 🍎 **macOS (arm64)** | **처음부터 끝까지 동작** | 실행 파일 안에 링크되는 Kotlin/Native 렌더러이고, 포크의 AppKit 창에 Metal로 그립니다. 0.0.2는 그것을 빌드가 실행 파일 안에 링크하는 정적 아카이브로 배포하므로, 앱은 실행 파일 하나입니다. 기본적인 한글 IME 입력은 동작하고, IME 체크리스트 전체는 아직 끝나지 않았습니다 |
 | 🐧 Linux (x64, arm64) | 빌드되고 시작됨 | Kotlin/Native 렌더러이고, 포크의 X11 창에 GLX로 그립니다. arm64는 x64에서 교차 컴파일합니다. 0.0.2는 그것을 빌드가 실행 파일 안에 링크하는 정적 아카이브로 배포합니다. CI에서 그것으로 빌드한 애플리케이션은 libc, X11, GL, fontconfig, C++ 런타임(arm64는 EGL 포함)만 부르는 실행 파일 하나이고, 빈 디렉터리에 혼자 복사해도 Xvfb에서 그립니다. 사람이 직접 써 본 적은 아직 없습니다 |
-| 🪟 Windows (x64) | 빌드되고 시작됨 | 내려받는 것은 GraalVM 네이티브 이미지이고, 렌더러가 바뀔 때마다 스모크 테스트를 합니다. 체크아웃에서는 Kotlin/Native 렌더러를 MSVC가 실행 파일 하나로 링크하며, CI가 확인합니다. 정적 아카이브가 게시되면 그것을 내려받습니다([#24](https://github.com/DarkPyonix/compose-rust/issues/24)). arm64 빌드는 없습니다. Kotlin/Native에는 `mingwArm64` 대상이 없고([KT-73917](https://youtrack.jetbrains.com/issue/KT-73917)) GraalVM 네이티브 이미지도 Windows는 x64만 지원하므로 만들 수 없습니다. 2026-11-13에 확인했습니다([#21](https://github.com/DarkPyonix/compose-rust/issues/21)). Windows on Arm 기기는 시스템의 x64 에뮬레이션으로 x64 실행 파일을 돌리며, 아직 아무도 시험해 보지 않았습니다 |
+| 🪟 Windows (x64) | 빌드되고 시작됨 | Kotlin/Native 렌더러이고, MSVC가 실행 파일 하나로 링크하며 CI가 확인합니다. 0.0.8부터 이것을 내려받습니다. arm64 빌드는 없습니다. Kotlin/Native에 `mingwArm64` 대상이 없습니다([KT-73917](https://youtrack.jetbrains.com/issue/KT-73917), [#21](https://github.com/DarkPyonix/compose-rust/issues/21)). Windows on Arm 기기는 시스템의 x64 에뮬레이션으로 x64 실행 파일을 돌리며, 아직 아무도 시험해 보지 않았습니다 |
 | 📱 iOS | 빌드되고 시작됨 | 같은 C 심볼을 내보내는 Kotlin/Native 정적 아카이브. XCFramework로 릴리스합니다 |
 | 🤖 Android | **처음부터 끝까지 동작** | Kotlin Activity가 프로세스와 루프를 갖고, Rust는 cdylib이며, 양쪽 JNI 심은 스키마에서 생성됩니다. 크레이트가 렌더러의 Kotlin 소스를 싣고 있고, 빌드 스크립트가 그것을 Gradle 프로젝트에 풀어 놓습니다 |
 | 🌐 Web (wasm) | **처음부터 끝까지 동작** | `WebAssembly.Memory` 하나를 Kotlin/Wasm 모듈이 갖고 Rust 모듈이 가져다 쓰므로, 배치는 쓰인 자리에서 읽힙니다. 두 모듈 사이의 호출에는 JavaScript가 없습니다. 렌더러에서 Host로 가는 호출은 생성된 작은 wasm 트램펄린(두 모듈이 모두 생긴 뒤 채우는 테이블을 거치는 `call_indirect`)을 거치며 Safari 26.5에서 4.35 ns, Chrome 154에서 7.11 ns로 측정되었습니다(JavaScript 포워더는 12.45 ns, 25.57 ns). Host에서 렌더러로는 wasm import를 렌더러의 export에 그대로 묶습니다 |
@@ -224,16 +222,14 @@ compose-rust = { git = "https://github.com/DarkPyonix/compose-rust", branch = "d
 캐시는 스키마 해시와 대상으로 구분되므로 `cargo clean` 뒤에도 남고, 프로젝트끼리 공유되며, 스키마가
 같은 크레이트 버전끼리도 공유됩니다. 한 버전의 두 리비전이 스키마가 다르면 같은 항목을 쓰지 않습니다.
 
-아티팩트가 정적 아카이브인 곳(0.0.2부터 macOS와 Linux)에서 `cargo build`가 내는 것은 **실행
-파일 하나**입니다. 렌더러, Compose, Skia, ICU가 그 안에 있고, 옆에 놓이는 것은 없으며, 불러오는 것은
+아티팩트는 정적 아카이브이므로(macOS와 Linux는 0.0.2부터, Windows는 0.0.8부터) `cargo build`가 내는 것은
+**실행 파일 하나**입니다. 렌더러, Compose, Skia, ICU가 그 안에 있고, 옆에 놓이는 것은 없으며, 불러오는 것은
 시스템 라이브러리뿐입니다(macOS는 프레임워크와 `/usr/lib`, Linux는 libc, X11, GL, fontconfig,
-FreeType). 어디로 복사해도 실행됩니다. Windows는 정적 렌더러가 게시될 때까지 GraalVM 네이티브
-이미지, 즉 동반 파일을 옆에 둔 DLL을 내려받습니다([#24](https://github.com/DarkPyonix/compose-rust/issues/24)).
-체크아웃에서 빌드하면 Windows Kotlin/Native 렌더러는 이미 실행 파일 하나입니다.
+FreeType). 어디로 복사해도 실행됩니다.
 
 | 변수 | 효과 |
 |---|---|
-| `COMPOSE_RUST_RENDERER_DIR` | 이 디렉터리의 렌더러를 씁니다. 풀어 둔 아티팩트나 렌더러 빌드가 쓴 디렉터리이고, 정적 아카이브든 공유 라이브러리든 들어 있는 쪽을 링크합니다. 가장 먼저 확인하고, 설정되어 있으면 아무것도 내려받지 않으므로 직접 빌드한 렌더러, 벤더링한 사본, 오프라인 빌드가 모두 이것으로 됩니다 |
+| `COMPOSE_RUST_RENDERER_DIR` | 이 디렉터리의 렌더러를 씁니다. 풀어 둔 아티팩트나 렌더러 빌드가 쓴 디렉터리입니다. 가장 먼저 확인하고, 설정되어 있으면 아무것도 내려받지 않으므로 직접 빌드한 렌더러, 벤더링한 사본, 오프라인 빌드가 모두 이것으로 됩니다 |
 | `COMPOSE_RUST_CACHE_DIR` | 캐시 위치를 `$HOME/.cache/compose-rust`(Windows는 `%LOCALAPPDATA%\compose-rust`)에서 옮깁니다 |
 | `COMPOSE_RUST_RENDERER_URL` | `https://github.com/DarkPyonix/compose-rust/releases` 대신 이 주소에서 내려받습니다. 미러나 GitHub에 닿지 않는 CI 기계를 위한 것입니다. 두 렌더러 모두 그 아래에서 같은 경로(`download/v<version>/...`, `download/renderer-dev/...`)로 찾습니다 |
 
@@ -337,9 +333,9 @@ Kotlin은 따로 설치할 것이 없습니다. `renderer/kotlin`(Windows는 `ko
 
 각 렌더러 스크립트는 고정 커밋의 포크 창 모듈도 게시하고, Compose, Skia, 인터프리터가 들어간 정적 라이브러리 하나, `libcompose_rust_renderer.a`를
 만듭니다. 릴리스가 내보내는 것과 같은 아카이브이고, 옆에 `schema-hash.txt`가 놓입니다. 체크아웃
-안에서는 빌드가 내려받을 수 있는 무엇보다 이 워크스페이스 빌드를 먼저 링크하고, 그다음이
-`renderer/build/native-image/dist/lib`의 네이티브 이미지입니다. `DXC_MACOS_NATIVE_LIB`과
-`DXC_LINUX_NATIVE_LIB`은 여전히 정적 렌더러 디렉터리를 직접 가리키며 그 모두보다 앞섭니다.
+안에서는 빌드가 내려받을 수 있는 무엇보다 이 워크스페이스 빌드를 먼저 링크합니다.
+`DXC_MACOS_NATIVE_LIB`과 `DXC_LINUX_NATIVE_LIB`은 정적 렌더러 디렉터리를 직접 가리키며 그 모두보다
+앞섭니다.
 
 CI는 `.github/scripts/package-static-renderer.sh`로 아카이브를 묶고
 `.github/scripts/check-single-executable.sh`로 결과를 확인합니다. 릴리스가 담는 모양 그대로의
@@ -347,12 +343,9 @@ CI는 `.github/scripts/package-static-renderer.sh`로 아카이브를 묶고
 복사해 그리는지, 그리고 기계에 ICU 데이터 파일이 없는 상태에서 한국어를 바르게 배치하는지(모든
 글리프를 찾고, 단어를 통째로 찾고, 줄을 단어 사이에서 나누는지) 봅니다.
 
-Windows에서는 `renderer/desktop/scripts/build-windows.sh`가 Kotlin/Native 렌더러를 빌드하고,
-`DXC_WINDOWS_NATIVE_LIB`가 그 출력(`renderer/build/windows`)을 가리키면 빌드가 그것을 링크합니다.
-MSVC가 링크한 실행 파일 하나이고, 옆에 놓이는 것은 없습니다. 이 변수가 없으면 Windows는
-`renderer/desktop/scripts/build-native-windows.ps1`로 빌드하는 GraalVM 네이티브 이미지를 쓰며, 이
-스크립트는 bash 부분을 Git Bash로 돌립니다. Kotlin/Native 아카이브는 게시되면 내려받는 기본값이
-됩니다([#24](https://github.com/DarkPyonix/compose-rust/issues/24)). 빌드가 실패하면
+Windows에서는 `renderer/desktop/scripts/build-windows.sh`가 Git Bash에서 Kotlin/Native 렌더러를
+빌드하고, 빌드가 그 출력(`renderer/build/windows`, 또는 `DXC_WINDOWS_NATIVE_LIB`가 가리키는
+디렉터리)을 링크합니다. MSVC가 링크한 실행 파일 하나이고, 옆에 놓이는 것은 없습니다. 빌드가 실패하면
 [문제 해결 페이지](https://darkpyonix.dev/compose-rust/ko/troubleshooting.html)가 포크의 아티팩트, 낡은
 해석 상태, Windows에서 Git Bash의 `PATH` 문제를 다룹니다.
 

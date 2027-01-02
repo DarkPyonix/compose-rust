@@ -243,9 +243,6 @@ rm -rf "$scratch"
 mkdir -p "$scratch/alone"
 cp "$binary" "$scratch/alone/consumer.exe"
 ls -la "$scratch/alone"
-# The renderer cannot close its own window here, so the self-check ends the process once the
-# frames are in.
-unset COMPOSE_RUST_AUTOEXIT_MS
 # Started first without the window, which is everything before main returns: the loader,
 # every static constructor of the renderer, Skia and the C++ runtimes. Then with it.
 run_alone "$scratch/alone" "$binary"

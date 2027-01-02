@@ -79,7 +79,7 @@ fn fr22_6_4_a_payload_directory_is_copied_whole() {
     std::fs::create_dir_all(payload.join("bin")).unwrap();
     std::fs::create_dir_all(payload.join("lib").join("fonts")).unwrap();
     std::fs::write(payload.join("bin").join("sample-notepad.exe"), b"MZ").unwrap();
-    std::fs::write(payload.join("bin").join("renderer.dll"), b"MZ").unwrap();
+    std::fs::write(payload.join("bin").join("helper.dll"), b"MZ").unwrap();
     std::fs::write(
         payload
             .join("lib")
@@ -99,7 +99,7 @@ fn fr22_6_4_a_payload_directory_is_copied_whole() {
     );
     let layout = dir.join("layout");
     stage(&p, &layout).unwrap();
-    assert!(layout.join("bin").join("renderer.dll").is_file());
+    assert!(layout.join("bin").join("helper.dll").is_file());
     assert!(
         layout
             .join("lib")

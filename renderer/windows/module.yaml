@@ -1,6 +1,6 @@
 # The renderer for Windows, without a virtual machine in it.
 #
-# The same renderer the desktop native image builds, compiled for the platform directly:
+# The same renderer every desktop system has, compiled for the platform directly:
 # `src/shared/` holds symlinks into `desktop/src/`, so there is one copy of the interpreter
 # and one copy of the generated protocol. The boundary is the iOS one, which is Kotlin
 # native and names no platform, so it is shared rather than written again; the one line of
@@ -13,8 +13,7 @@
 # and nothing of MinGW is left outside the renderer's own object: no MinGW DLL, no MinGW
 # startup code, and an MSVC linker doing the link.
 #
-# The window is the Compose fork's `extended/window/windows-shared`, the one the native image
-# opens too: Win32, a Direct3D 12 swapchain, IMM32 composition and UI Automation, in C that
+# The window is the Compose fork's `extended/window/windows-shared`: Win32, a Direct3D 12 swapchain, IMM32 composition and UI Automation, in C that
 # `desktop/scripts/build-windows.sh` compiles for MSVC from the pinned fork commit, and the
 # Kotlin/Native layer over it, linked below as org.thisisthepy.compose.window:windows-shared.
 # `src/Win32Window.kt` is the scene on top of it. The toasts and the context menu are the same

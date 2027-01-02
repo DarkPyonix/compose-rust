@@ -14,23 +14,19 @@ mod renderer_dir {
     include!("../build/renderer_dir.rs");
 }
 
-use renderer_dir::elf;
 use renderer_dir::sha256::{Sha256, checksum_from_sha256_file, sha256_file, sha256_hex};
 use renderer_dir::{
-    CACHE_DIR_ENV, Fetch, FetchError, PUBLISHED_TARGETS, RENDERER_DIR_ENV, Renderer, RendererKind,
-    RendererSource, Request, STATIC_TARGETS, acquire_renderer, artifact_file_name, artifact_target,
+    CACHE_DIR_ENV, Fetch, FetchError, PUBLISHED_TARGETS, RENDERER_ARCHIVE, RENDERER_DIR_ENV,
+    Renderer, RendererSource, Request, acquire_renderer, artifact_file_name, artifact_target,
     artifact_url, cached_renderer_dir, default_cache_root, download_dir, every_failure_message,
-    renderer_lib_file, renderer_lib_subdir, renderer_static_file, sibling_checksum,
+    sibling_checksum,
 };
 use std::path::{Path, PathBuf};
 
 /// The crate version the published release this test suite describes was cut for.
 const SAMPLE_VERSION: &str = "0.0.0";
 /// The desktop target these tests build their fixtures for. Passed in rather than taken
-/// from the host, so the same assertions run identically on every machine, and Linux
-/// rather than macOS because a macOS fixture would have to be a real Mach-O library for
-/// the naming step to accept it. That step has a test of its own, further down, which
-/// only runs where it can build one.
+/// from the host, so the same assertions run identically on every machine.
 const SAMPLE_TARGET: &str = "linux-x64";
 const SAMPLE_TARGET_OS: &str = "linux";
 
@@ -214,10 +210,7 @@ fn nfr10_the_renderer_dir_variable_beats_the_cache_and_the_download() {
     let renderer =
         acquire(&temp, Some(&pointed_at), Network::Forbidden).expect("the variable is set");
     assert_eq!(renderer.source, RendererSource::Environment);
-    assert_eq!(
-        renderer.lib_dir,
-        pointed_at.join(renderer_lib_subdir(SAMPLE_TARGET_OS))
-    );
+    assert_eq!(renderer.lib_dir, pointed_at.join("lib"));
 }
 
 /// Set but wrong is a failure, not a fallback. Falling through to the download would mean
@@ -236,7 +229,7 @@ fn nfr10_a_renderer_dir_with_nothing_in_it_fails_rather_than_downloading() {
     let message = acquire(&temp, Some(&empty), Network::Forbidden).expect_err("nothing is there");
     assert!(message.contains(RENDERER_DIR_ENV), "{message}");
     assert!(
-        message.contains(renderer_lib_file(SAMPLE_TARGET_OS)),
+        message.contains(RENDERER_ARCHIVE),
         "the message has to name what it looked for: {message}"
     );
     assert!(
@@ -258,10 +251,7 @@ fn nfr11_a_cached_renderer_is_used_with_no_network() {
 
     let renderer = acquire(&temp, None, Network::Forbidden).expect("the cache holds one");
     assert_eq!(renderer.source, RendererSource::Cache);
-    assert_eq!(
-        renderer.lib_dir,
-        cached.join(renderer_lib_subdir(SAMPLE_TARGET_OS))
-    );
+    assert_eq!(renderer.lib_dir, cached.join("lib"));
 }
 
 /// The cache is keyed by version, so a renderer cached for another version is not this
@@ -293,10 +283,7 @@ fn nfr11_an_artifact_already_downloaded_is_verified_and_unpacked_offline() {
     let renderer = acquire(&temp, None, Network::Forbidden).expect("the tarball is here");
     assert_eq!(renderer.source, RendererSource::LocalArtifact);
     assert!(
-        renderer
-            .lib_dir
-            .join(renderer_lib_file(SAMPLE_TARGET_OS))
-            .is_file(),
+        renderer.lib_dir.join(RENDERER_ARCHIVE).is_file(),
         "the renderer has to be unpacked at {}",
         renderer.lib_dir.display()
     );
@@ -326,10 +313,7 @@ fn nfr11_a_downloaded_artifact_is_verified_and_unpacked() {
         acquire(&temp, None, Network::Allowed(&fetch)).expect("the release serves this target");
     assert_eq!(renderer.source, RendererSource::Download);
     assert!(
-        renderer
-            .lib_dir
-            .join(renderer_lib_file(SAMPLE_TARGET_OS))
-            .is_file(),
+        renderer.lib_dir.join(RENDERER_ARCHIVE).is_file(),
         "the renderer has to be unpacked at {}",
         renderer.lib_dir.display()
     );
@@ -348,9 +332,9 @@ fn nfr11_a_downloaded_artifact_is_verified_and_unpacked() {
 /// so its content only has to survive the trip unchanged.
 const ARCHIVE_BYTES: &[u8] = b"!<arch>\nstand-in for the renderer's static archive\n";
 
-/// A distribution holding the static renderer: `lib/` for an unpacked artifact, or the
-/// archive straight in the directory, which is how `build-macos.sh` and `build-linux.sh`
-/// lay out what they write.
+/// A distribution holding the renderer: `lib/` for an unpacked artifact, or the archive
+/// straight in the directory, which is how `build-macos.sh` and `build-linux.sh` lay out what
+/// they write.
 fn static_tree(root: &Path, flat: bool) -> PathBuf {
     let lib_dir = if flat {
         root.to_path_buf()
@@ -358,36 +342,13 @@ fn static_tree(root: &Path, flat: bool) -> PathBuf {
         root.join("lib")
     };
     std::fs::create_dir_all(&lib_dir).unwrap();
-    std::fs::write(
-        lib_dir.join(renderer_static_file(SAMPLE_TARGET_OS)),
-        ARCHIVE_BYTES,
-    )
-    .unwrap();
+    std::fs::write(lib_dir.join(RENDERER_ARCHIVE), ARCHIVE_BYTES).unwrap();
     lib_dir
 }
 
-/// Every target published as a static archive is a target the release publishes at all,
-/// so a static target cannot be one nothing can download.
-#[test]
-fn nfr14_the_static_targets_are_published_targets() {
-    assert!(!STATIC_TARGETS.is_empty());
-    for target in STATIC_TARGETS {
-        assert!(
-            PUBLISHED_TARGETS.contains(target),
-            "{target} is said to be static and is not published"
-        );
-    }
-    for target in ["macos-aarch64", "linux-x64"] {
-        assert!(
-            STATIC_TARGETS.contains(&target),
-            "{target} has a static renderer and has to be published as one"
-        );
-    }
-}
-
 /// The release artifact for macOS and Linux is the static archive. It is downloaded,
-/// verified and unpacked the same way as a shared library, and then left exactly as it
-/// arrived: it has no name for an executable to record, because it ends up inside it.
+/// verified and unpacked, and then left exactly as it arrived: it ends up inside the
+/// executable, so there is nothing in it to rewrite.
 #[test]
 fn nfr15_a_static_archive_is_downloaded_unpacked_and_left_as_it_arrived() {
     let temp = TempDir::new("static-download");
@@ -415,10 +376,7 @@ fn nfr15_a_static_archive_is_downloaded_unpacked_and_left_as_it_arrived() {
     let renderer =
         acquire(&temp, None, Network::Allowed(&fetch)).expect("the release serves this target");
     assert_eq!(renderer.source, RendererSource::Download);
-    assert_eq!(renderer.kind, RendererKind::Static);
-    let archive = renderer
-        .lib_dir
-        .join(renderer_static_file(SAMPLE_TARGET_OS));
+    let archive = renderer.lib_dir.join(RENDERER_ARCHIVE);
     assert_eq!(
         std::fs::read(&archive).unwrap(),
         ARCHIVE_BYTES,
@@ -427,7 +385,6 @@ fn nfr15_a_static_archive_is_downloaded_unpacked_and_left_as_it_arrived() {
 
     let again = acquire(&temp, None, Network::Forbidden).expect("now cached");
     assert_eq!(again.source, RendererSource::Cache);
-    assert_eq!(again.kind, RendererKind::Static);
     assert_eq!(again.lib_dir, renderer.lib_dir);
 }
 
@@ -440,57 +397,40 @@ fn nfr10_the_variable_accepts_the_directory_a_static_build_wrote() {
 
     let renderer = acquire(&temp, Some(&built), Network::Forbidden).expect("an archive is there");
     assert_eq!(renderer.source, RendererSource::Environment);
-    assert_eq!(renderer.kind, RendererKind::Static);
     assert_eq!(renderer.lib_dir, built);
 }
 
-/// A directory holding both is linked as the archive, because the archive is what makes
-/// the application one file.
+/// A shared library is not a renderer: a directory holding only one is refused, with the name
+/// of the archive that was looked for, rather than linked or passed over for a download.
 #[test]
-fn nfr15_the_static_archive_wins_where_a_distribution_holds_both() {
-    let temp = TempDir::new("static-and-shared");
-    let root = renderer_tree(&temp.path().join("both"));
-    static_tree(&root, false);
-
-    let renderer = acquire(&temp, Some(&root), Network::Forbidden).expect("both are there");
-    assert_eq!(renderer.kind, RendererKind::Static);
-    assert_eq!(renderer.lib_dir, root.join("lib"));
-}
-
-/// A checkout's static build comes before its native image, and the native image still
-/// answers when there is no static build.
-#[test]
-fn nfr14_a_workspace_static_build_comes_before_the_native_image() {
-    let temp = TempDir::new("workspace-order");
-    let static_dir = temp.path().join("build/linux");
-    let shared_root = renderer_tree(&temp.path().join("build/native-image/dist"));
-    let shared_dir = shared_root.join(renderer_lib_subdir(SAMPLE_TARGET_OS));
-    let request = |workspace: &[&Path]| {
-        acquire_renderer(&Request {
-            env_dir: None,
-            workspace_dirs: workspace,
-            cache_root: Some(&temp.path().join("cache")),
-            crate_version: SAMPLE_VERSION,
-            target: SAMPLE_TARGET,
-            target_os: SAMPLE_TARGET_OS,
-            crate_schema_hash: None,
-            crate_renderer_tree: None,
-            release_base_url: None,
-            fetch: None,
-        })
-    };
-
-    let shared =
-        request(&[static_dir.as_path(), shared_dir.as_path()]).expect("the native image is there");
-    assert_eq!(shared.source, RendererSource::Workspace);
-    assert_eq!(shared.kind, RendererKind::Shared);
-
-    static_tree(&static_dir, true);
-    let archive =
-        request(&[static_dir.as_path(), shared_dir.as_path()]).expect("the static build is there");
-    assert_eq!(archive.source, RendererSource::Workspace);
-    assert_eq!(archive.kind, RendererKind::Static);
-    assert_eq!(archive.lib_dir, static_dir);
+fn nfr15_a_shared_library_alone_is_not_a_renderer() {
+    for (target, target_os, file) in [
+        ("macos-aarch64", "macos", "libcompose_rust_renderer.dylib"),
+        (
+            SAMPLE_TARGET,
+            SAMPLE_TARGET_OS,
+            "libcompose_rust_renderer.so",
+        ),
+        (WINDOWS_TARGET, WINDOWS_OS, "libcompose_rust_renderer.dll"),
+    ] {
+        let temp = TempDir::new("shared-alone");
+        let root = temp.path().join("dist");
+        for folder in ["lib", "bin"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+            std::fs::write(root.join(folder).join(file), b"a shared library").unwrap();
+        }
+        let cache = temp.path().join("cache");
+        let error = acquire_for(
+            target,
+            target_os,
+            &temp,
+            Some(&root),
+            Network::Forbidden,
+            &cache,
+        )
+        .expect_err("a shared library is not what an application links");
+        assert!(error.contains(RENDERER_ARCHIVE), "{error}");
+    }
 }
 
 // -------------------------------------------------------------------------------------
@@ -504,17 +444,9 @@ const WINDOWS_OS: &str = "windows";
 /// tarball carries at its root: the archive with `native/`, `gcc/` and `skiko/` beside it.
 fn windows_kit(root: &Path) -> PathBuf {
     std::fs::create_dir_all(root.join("native")).unwrap();
-    std::fs::write(root.join(renderer_static_file(WINDOWS_OS)), ARCHIVE_BYTES).unwrap();
+    std::fs::write(root.join(RENDERER_ARCHIVE), ARCHIVE_BYTES).unwrap();
     std::fs::write(root.join("native/dxc-windows-native.lib"), b"lib").unwrap();
     root.to_path_buf()
-}
-
-/// Windows ships the Kotlin/Native static kit, so it is a static target, and the
-/// GraalVM DLL is no longer a renderer there.
-#[test]
-fn nfr14_windows_is_a_static_target() {
-    assert!(STATIC_TARGETS.contains(&WINDOWS_TARGET));
-    assert!(PUBLISHED_TARGETS.contains(&WINDOWS_TARGET));
 }
 
 /// The directory `build-windows.sh` writes resolves as a static renderer, kit root and all.
@@ -536,7 +468,6 @@ fn nfr14_a_windows_workspace_kit_is_static() {
     })
     .expect("the kit is there");
     assert_eq!(renderer.source, RendererSource::Workspace);
-    assert_eq!(renderer.kind, RendererKind::Static);
     assert_eq!(renderer.lib_dir, kit);
 }
 
@@ -575,40 +506,13 @@ fn nfr15_a_windows_tarball_is_unpacked_as_the_static_kit() {
     )
     .expect("the release serves this target");
     assert_eq!(renderer.source, RendererSource::Download);
-    assert_eq!(renderer.kind, RendererKind::Static);
     assert!(
         renderer
             .lib_dir
             .join("native/dxc-windows-native.lib")
             .is_file()
     );
-    assert!(
-        renderer
-            .lib_dir
-            .join(renderer_static_file(WINDOWS_OS))
-            .is_file()
-    );
-}
-
-/// A leftover GraalVM DLL is not a renderer on Windows: the directory holding only it
-/// is refused instead of linked.
-#[test]
-fn nfr14_a_windows_dll_alone_is_not_a_renderer() {
-    let temp = TempDir::new("windows-dll");
-    let bin = temp.path().join("dist/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("libcompose_rust_renderer.dll"), b"MZ").unwrap();
-    let cache = temp.path().join("cache");
-    let error = acquire_for(
-        WINDOWS_TARGET,
-        WINDOWS_OS,
-        &temp,
-        Some(&temp.path().join("dist")),
-        Network::Forbidden,
-        &cache,
-    )
-    .expect_err("a DLL is not the Windows renderer any more");
-    assert!(error.contains(renderer_static_file(WINDOWS_OS)), "{error}");
+    assert!(renderer.lib_dir.join(RENDERER_ARCHIVE).is_file());
 }
 
 // -------------------------------------------------------------------------------------
@@ -763,7 +667,7 @@ fn nfr11_an_artifact_without_a_renderer_in_it_is_reported_as_such() {
 
     let message = acquire(&temp, None, Network::Forbidden).expect_err("no renderer inside");
     assert!(
-        message.contains(renderer_lib_file(SAMPLE_TARGET_OS)),
+        message.contains(RENDERER_ARCHIVE),
         "the message has to name what was missing: {message}"
     );
     assert!(
@@ -772,157 +676,17 @@ fn nfr11_an_artifact_without_a_renderer_in_it_is_reported_as_such() {
     );
 }
 
-/// An unpacked macOS renderer is named after the cache entry it lives in, so that an
-/// application which only depends on this crate can load it.
+/// A directory reached through a relative path is spelled absolutely before it is handed to
+/// the linker.
 ///
-/// The artifact is built with the name `@rpath/libcompose_rust_renderer.dylib`, and
-/// `@rpath` is resolved against the rpaths of whatever loaded it. Cargo hands a
-/// dependency's link search paths and link libraries down to the final binary but not its
-/// link arguments, and an rpath is a link argument, so the application has none. It links
-/// cleanly and then dies on startup with dyld unable to find a library that is sitting in
-/// the cache. This is the step that stops that, and a real Mach-O library is the only
-/// thing that can prove it happened.
-#[cfg(target_os = "macos")]
+/// `COMPOSE_RUST_RENDERER_DIR` is routinely set to a path relative to the build, which is
+/// what the sample release workflow does, and the linker runs from another directory.
 #[test]
-fn nfr11_the_unpacked_macos_renderer_is_named_after_where_it_will_live() {
-    let temp = TempDir::new("install-name");
-    let staging = temp.path().join("staging");
-    let lib_dir = staging.join(renderer_lib_subdir("macos"));
-    std::fs::create_dir_all(&lib_dir).unwrap();
-
-    // A real dylib, carrying the same name the release artifact carries.
-    let source = temp.path().join("renderer.c");
-    std::fs::write(
-        &source,
-        "int compose_rust_renderer_run(void) { return 0; }\n",
-    )
-    .unwrap();
-    let library = lib_dir.join(renderer_lib_file("macos"));
-    let built = std::process::Command::new("cc")
-        // The renderer's own image is linked with room to grow its load commands, which
-        // is what lets its install name be replaced with a longer one. A fixture linked
-        // without that padding is rejected, correctly, so it asks for the same padding.
-        .args([
-            "-dynamiclib",
-            "-Wl,-headerpad_max_install_names",
-            "-install_name",
-        ])
-        .arg(format!("@rpath/{}", renderer_lib_file("macos")))
-        .arg("-o")
-        .arg(&library)
-        .arg(&source)
-        .status()
-        .expect("cc comes with the tools the Rust linker already needs");
-    assert!(built.success(), "building the fixture library failed");
-
-    let cache = temp.path().join("cache");
-    pack(
-        &staging,
-        &download_dir(&cache),
-        Checksum::Correct,
-        "macos-aarch64",
-    );
-    let renderer = acquire_for(
-        "macos-aarch64",
-        "macos",
-        &temp,
-        None,
-        Network::Forbidden,
-        &cache,
-    )
-    .expect("the tarball is here");
-
-    let installed = renderer.lib_dir.join(renderer_lib_file("macos"));
-    let name = std::process::Command::new("otool")
-        .arg("-D")
-        .arg(&installed)
-        .output()
-        .expect("otool comes with the same tools");
-    let name = String::from_utf8_lossy(&name.stdout);
-    let recorded = name.lines().nth(1).unwrap_or_default().trim();
-    assert_eq!(
-        recorded,
-        installed.to_string_lossy(),
-        "the unpacked library still answers to {recorded}, which no dependent can resolve"
-    );
-}
-
-/// The same naming happens to a renderer that was never downloaded.
-///
-/// A checkout of this repository builds its own renderer and the build script finds it in
-/// the workspace, which is the path everyone working here uses every day. Naming only the
-/// unpacked artifact would leave that path loading the renderer by an rpath no consumer
-/// has, and an rpath is exactly what hid this failure for as long as it did.
-#[cfg(target_os = "macos")]
-#[test]
-fn nfr11_a_renderer_built_in_the_workspace_is_named_after_where_it_sits() {
-    let temp = TempDir::new("workspace-name");
-    let lib_dir = temp.path().join("dist/lib");
-    let library = macos_renderer(&lib_dir, "@rpath/libcompose_rust_renderer.dylib");
-
-    let renderer = acquire_renderer(&Request {
-        env_dir: None,
-        workspace_dirs: &[lib_dir.as_path()],
-        cache_root: Some(&temp.path().join("cache")),
-        crate_version: SAMPLE_VERSION,
-        target: "macos-aarch64",
-        target_os: "macos",
-        crate_schema_hash: None,
-        crate_renderer_tree: None,
-        release_base_url: None,
-        fetch: None,
-    })
-    .expect("the workspace has a renderer in it");
-
-    assert_eq!(renderer.source, RendererSource::Workspace);
-    assert_eq!(
-        install_name(&library),
-        library.to_string_lossy(),
-        "a renderer built in the workspace still answers to a name no application can \
-         resolve"
-    );
-}
-
-/// And to one the variable points at, which is how a vendored or hand built renderer
-/// arrives. Every route through the search order ends in the same place.
-#[cfg(target_os = "macos")]
-#[test]
-fn nfr10_a_renderer_the_variable_points_at_is_named_after_where_it_sits() {
-    let temp = TempDir::new("env-name");
-    let root = temp.path().join("vendored");
-    let library = macos_renderer(&root.join("lib"), "@rpath/libcompose_rust_renderer.dylib");
-
-    let renderer = acquire_renderer(&Request {
-        env_dir: Some(&root),
-        workspace_dirs: &[temp.path().join("no-workspace/lib").as_path()],
-        cache_root: Some(&temp.path().join("cache")),
-        crate_version: SAMPLE_VERSION,
-        target: "macos-aarch64",
-        target_os: "macos",
-        crate_schema_hash: None,
-        crate_renderer_tree: None,
-        release_base_url: None,
-        fetch: None,
-    })
-    .expect("the variable points at a renderer");
-
-    assert_eq!(renderer.source, RendererSource::Environment);
-    assert_eq!(install_name(&library), library.to_string_lossy());
-}
-
-/// A directory reached through a relative path is spelled absolutely before it becomes a
-/// name.
-///
-/// `COMPOSE_RUST_RENDERER_DIR` is routinely set to a path relative to the build, which
-/// is what the sample release workflow does. The name written into the library is the name
-/// every application that links it looks it up by, and a relative one would be resolved
-/// against whatever directory that application happens to be started from.
-#[test]
-fn nfr10_a_renderer_reached_by_a_relative_path_is_named_absolutely() {
+fn nfr10_a_renderer_reached_by_a_relative_path_is_spelled_absolutely() {
     let resolved = renderer_dir::absolute(Path::new("dist/lib"));
     assert!(
         resolved.is_absolute(),
-        "{} would be resolved against the working directory of whatever runs the program",
+        "{} would be resolved against the working directory of whatever runs the linker",
         resolved.display()
     );
     assert!(resolved.ends_with("dist/lib"));
@@ -937,213 +701,6 @@ fn nfr10_a_renderer_reached_by_a_relative_path_is_named_absolutely() {
         renderer_dir::absolute(already),
         already,
         "an absolute path is left exactly as it was spelled, symbolic links and all"
-    );
-}
-
-/// A renderer that already carries the right name is not touched.
-///
-/// Every build runs through this step. Rewriting sixty megabytes each time would be a
-/// waste, and it would turn a renderer someone has vendored into a read-only directory
-/// from something that works into a build failure. The read-only library here is the
-/// assertion: a build that writes fails, and this one must not.
-#[cfg(target_os = "macos")]
-#[test]
-fn nfr11_a_renderer_that_already_answers_to_its_location_is_left_alone() {
-    let temp = TempDir::new("already-named");
-    let lib_dir = temp.path().join("dist/lib");
-    let library = macos_renderer(&lib_dir, "placeholder");
-    let absolute = library.to_string_lossy().to_string();
-    let named = std::process::Command::new("install_name_tool")
-        .args(["-id", &absolute])
-        .arg(&library)
-        .status()
-        .expect("install_name_tool comes with the tools the Rust linker needs");
-    assert!(named.success());
-    read_only(&library);
-
-    let renderer = acquire_renderer(&Request {
-        env_dir: None,
-        workspace_dirs: &[lib_dir.as_path()],
-        cache_root: Some(&temp.path().join("cache")),
-        crate_version: SAMPLE_VERSION,
-        target: "macos-aarch64",
-        target_os: "macos",
-        crate_schema_hash: None,
-        crate_renderer_tree: None,
-        release_base_url: None,
-        fetch: None,
-    });
-
-    let renderer = renderer.unwrap_or_else(|message| {
-        panic!("a renderer that is already named after itself was rewritten anyway:\n{message}")
-    });
-    assert_eq!(renderer.source, RendererSource::Workspace);
-    assert_eq!(install_name(&library), absolute);
-}
-
-// -------------------------------------------------------------------------------------
-// The Linux half of the same rule: a SONAME that is the library's absolute path
-// -------------------------------------------------------------------------------------
-
-/// The renderer is published with no SONAME, and GNU ld records a library with none that
-/// it found through `-l` by its bare file name. The loader then has to search for that on
-/// a path an application that merely depends on this crate does not have, which is how
-/// every Linux binary linking the renderer died with "cannot open shared object file".
-/// Every linker copies a SONAME into `DT_NEEDED` verbatim, so naming the library after its
-/// absolute path is what makes the dependents record that path.
-#[test]
-fn nfr11_a_linux_renderer_is_named_after_where_it_is_unpacked() {
-    let temp = TempDir::new("soname");
-    let staging = temp.path().join("staging");
-    renderer_tree(&staging);
-    let cache = temp.path().join("cache");
-    pack(
-        &staging,
-        &download_dir(&cache),
-        Checksum::Correct,
-        SAMPLE_TARGET,
-    );
-
-    let before = staging
-        .join(renderer_lib_subdir(SAMPLE_TARGET_OS))
-        .join(renderer_lib_file(SAMPLE_TARGET_OS));
-    assert_eq!(
-        elf::soname(&before).unwrap(),
-        None,
-        "the fixture was supposed to look like the published renderer, which has no SONAME"
-    );
-
-    let renderer = acquire_for(
-        SAMPLE_TARGET,
-        SAMPLE_TARGET_OS,
-        &temp,
-        None,
-        Network::Forbidden,
-        &cache,
-    )
-    .expect("the tarball is here");
-
-    // The name is where the library ended up, not the scratch directory it was unpacked
-    // into before being moved there.
-    let after = renderer.lib_dir.join(renderer_lib_file(SAMPLE_TARGET_OS));
-    assert!(after.is_absolute());
-    assert_eq!(
-        elf::soname(&after).unwrap().as_deref(),
-        Some(after.to_str().unwrap()),
-        "the unpacked library does not answer to its own path, so anything linking it would \
-         look for a bare file name on a search path it does not have"
-    );
-}
-
-/// An artifact that was linked with a bare SONAME is renamed the same way, rather than
-/// left to be recorded by that bare name.
-#[test]
-fn nfr11_a_linux_renderer_that_carries_a_bare_soname_is_renamed() {
-    let temp = TempDir::new("bare-soname");
-    let staging = temp.path().join("staging");
-    renderer_tree_named(&staging, Some("libcompose_rust_renderer.so"));
-    let cache = temp.path().join("cache");
-    pack(
-        &staging,
-        &download_dir(&cache),
-        Checksum::Correct,
-        SAMPLE_TARGET,
-    );
-
-    let renderer = acquire_for(
-        SAMPLE_TARGET,
-        SAMPLE_TARGET_OS,
-        &temp,
-        None,
-        Network::Forbidden,
-        &cache,
-    )
-    .expect("the tarball is here");
-
-    let after = renderer.lib_dir.join(renderer_lib_file(SAMPLE_TARGET_OS));
-    assert_eq!(
-        elf::soname(&after).unwrap().as_deref(),
-        Some(after.to_str().unwrap())
-    );
-}
-
-/// A renderer built in the workspace or pointed at by the variable is named the same way
-/// as one that was downloaded, so the route people use every day is the route consumers
-/// get.
-#[test]
-fn nfr10_a_linux_renderer_the_variable_points_at_is_named_after_where_it_sits() {
-    let temp = TempDir::new("env-soname");
-    let root = renderer_tree(&temp.path().join("vendored"));
-
-    let renderer = acquire(&temp, Some(&root), Network::Forbidden).expect("the variable is set");
-    assert_eq!(renderer.source, RendererSource::Environment);
-
-    let library = renderer.lib_dir.join(renderer_lib_file(SAMPLE_TARGET_OS));
-    assert_eq!(
-        elf::soname(&library).unwrap().as_deref(),
-        Some(library.to_str().unwrap())
-    );
-}
-
-/// A Linux renderer that already answers to its location is not written to. The read-only
-/// file is the assertion: a build that writes fails, and this one must not.
-#[cfg(unix)]
-#[test]
-fn nfr11_a_linux_renderer_that_already_answers_to_its_location_is_left_alone() {
-    let temp = TempDir::new("soname-already");
-    let root = renderer_tree(&temp.path().join("vendored"));
-    let library = root
-        .join(renderer_lib_subdir(SAMPLE_TARGET_OS))
-        .join(renderer_lib_file(SAMPLE_TARGET_OS));
-    assert!(elf::set_soname(&library, library.to_str().unwrap()).unwrap());
-    let named = std::fs::read(&library).unwrap();
-    read_only(&library);
-
-    let renderer = acquire(&temp, Some(&root), Network::Forbidden);
-    let renderer = renderer.unwrap_or_else(|message| {
-        panic!("a renderer that is already named after itself was rewritten anyway:\n{message}")
-    });
-    assert_eq!(renderer.source, RendererSource::Environment);
-    assert_eq!(std::fs::read(&library).unwrap(), named);
-}
-
-/// A renderer that cannot be named fails the build with the message that says why and
-/// what to do, rather than producing binaries that link and cannot start.
-#[test]
-fn nfr11_a_linux_renderer_that_cannot_be_named_fails_the_build() {
-    let temp = TempDir::new("soname-no-slot");
-    let root = temp.path().join("vendored");
-    let lib_dir = root.join(renderer_lib_subdir(SAMPLE_TARGET_OS));
-    std::fs::create_dir_all(&lib_dir).unwrap();
-    std::fs::write(
-        lib_dir.join(renderer_lib_file(SAMPLE_TARGET_OS)),
-        elf::fixture::shared_object(elf::fixture::Shape {
-            spare_slots: 0,
-            ..elf::fixture::Shape::default()
-        }),
-    )
-    .unwrap();
-
-    let message = acquire(&temp, Some(&root), Network::Forbidden)
-        .expect_err("there is no slot for the SONAME");
-    assert!(message.contains("SONAME"), "{message}");
-    assert!(message.contains("spare slot"), "{message}");
-    assert!(message.contains(RENDERER_DIR_ENV), "{message}");
-}
-
-/// "There is no SONAME" and "this file was not read" have different answers, and a file
-/// that is not a shared object at all has to give the second one. Reporting it as having
-/// no SONAME would let a truncated download through to the linker.
-#[test]
-fn nfr11_a_library_that_cannot_be_read_is_not_reported_as_having_no_soname() {
-    let temp = TempDir::new("not-elf");
-    let library = temp.path().join("renderer.so");
-    std::fs::write(&library, b"not a shared object").unwrap();
-
-    let failure = elf::soname(&library).expect_err("this is not an ELF file");
-    assert!(
-        failure.contains("renderer.so"),
-        "the failure has to name the file it read: {failure}"
     );
 }
 
@@ -1371,26 +928,8 @@ fn acquire_for(
 }
 
 /// An unpacked renderer: the directory layout the artifact has inside it.
-///
-/// The library is a real ELF shared object rather than a few bytes of text, because
-/// acquiring a Linux renderer rewrites its dynamic section to name it after where it sits.
-/// A placeholder would exercise only the error path for a file that is not an ELF at all.
 fn renderer_tree(root: &Path) -> PathBuf {
-    renderer_tree_named(root, None)
-}
-
-/// The same tree, with a SONAME baked into the library.
-fn renderer_tree_named(root: &Path, soname: Option<&str>) -> PathBuf {
-    let lib_dir = root.join(renderer_lib_subdir(SAMPLE_TARGET_OS));
-    std::fs::create_dir_all(&lib_dir).unwrap();
-    std::fs::write(
-        lib_dir.join(renderer_lib_file(SAMPLE_TARGET_OS)),
-        elf::fixture::shared_object(elf::fixture::Shape {
-            soname,
-            ..elf::fixture::Shape::default()
-        }),
-    )
-    .unwrap();
+    static_tree(root, false);
     root.to_path_buf()
 }
 
@@ -1445,64 +984,6 @@ fn pack(staging: &Path, into: &Path, checksum: Checksum, target: &str) -> PathBu
     )
     .unwrap();
     tarball
-}
-
-/// A real Mach-O library carrying the install name it is given, which is the only kind of
-/// file the naming step will accept.
-#[cfg(target_os = "macos")]
-fn macos_renderer(lib_dir: &Path, install_name: &str) -> PathBuf {
-    std::fs::create_dir_all(lib_dir).unwrap();
-    let source = lib_dir.join("renderer.c");
-    std::fs::write(
-        &source,
-        "int compose_rust_renderer_run(void) { return 0; }\n",
-    )
-    .unwrap();
-    let library = lib_dir.join(renderer_lib_file("macos"));
-    let built = std::process::Command::new("cc")
-        // The renderer's own image is linked with room to grow its load commands, which
-        // is what lets its install name be replaced with a longer one. A fixture linked
-        // without that padding is rejected, correctly, so it asks for the same padding.
-        .args([
-            "-dynamiclib",
-            "-Wl,-headerpad_max_install_names",
-            "-install_name",
-            install_name,
-        ])
-        .arg("-o")
-        .arg(&library)
-        .arg(&source)
-        .status()
-        .expect("cc comes with the tools the Rust linker already needs");
-    assert!(built.success(), "building the fixture library failed");
-    std::fs::remove_file(&source).unwrap();
-    library
-}
-
-/// The name a Mach-O library answers to.
-#[cfg(target_os = "macos")]
-fn install_name(library: &Path) -> String {
-    let printed = std::process::Command::new("otool")
-        .arg("-D")
-        .arg(library)
-        .output()
-        .expect("otool comes with the same tools");
-    String::from_utf8_lossy(&printed.stdout)
-        .lines()
-        .nth(1)
-        .unwrap_or_default()
-        .trim()
-        .to_string()
-}
-
-/// Take the write bit off, so that a step which was supposed to do nothing fails loudly
-/// if it writes after all.
-#[cfg(unix)]
-fn read_only(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = std::fs::metadata(path).unwrap().permissions();
-    permissions.set_mode(0o444);
-    std::fs::set_permissions(path, permissions).unwrap();
 }
 
 /// A throwaway directory. Small enough not to be worth a dependency, and a dependency in
@@ -1561,7 +1042,7 @@ fn pr5_android_does_not_declare_the_desktop_renderers_symbols() {
         assert_eq!(
             renderer_linkage(desktop, "unix", false),
             RendererLinkage::Linked,
-            "{desktop} links the shared library through Cargo"
+            "{desktop} links the archive through Cargo"
         );
     }
     assert_eq!(
@@ -3400,7 +2881,7 @@ fn fr92_the_packaging_script_packages_both_variants_the_build_script_asks_for() 
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/package-static-renderer.sh"),
     )
     .expect("the packaging script is in this checkout");
-    for platform in STATIC_TARGETS {
+    for platform in PUBLISHED_TARGETS {
         for webview in [false, true] {
             let target = renderer_dir::variant_target(platform, webview);
             assert!(

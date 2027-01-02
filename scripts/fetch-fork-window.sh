@@ -4,10 +4,10 @@
 # Usage: ./scripts/fetch-fork-window.sh
 #
 # The window code lives in thisisthepy/compose-multiplatform-core-extended, under
-# extended/window: the common logic, the Kotlin/Native windows, and the C and Kotlin of the
-# GraalVM windows. The renderer depends on the Kotlin as published artifacts
-# (renderer/scripts/publish-window.sh) and compiles the C files from this checkout when it
-# links a native image, at the one commit renderer/scripts/build-compose.sh pins.
+# extended/window: the common logic, the windows, and the C of the Windows one. The renderer
+# depends on the Kotlin as published artifacts (renderer/scripts/publish-window.sh), and the
+# Windows build compiles the C files from this checkout, at the one commit
+# renderer/scripts/build-compose.sh pins.
 #
 # Only that directory is fetched, into .scratch/fork-window/<revision>/. A directory per
 # revision means a checkout from an older pin is never used by mistake: moving the pin asks

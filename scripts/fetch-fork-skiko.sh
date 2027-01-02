@@ -3,8 +3,8 @@
 #
 # Usage: ./scripts/fetch-fork-skiko.sh
 #
-# extended/skiko holds the script that builds skiko's JVM natives as a static archive, with
-# JAWT left out when asked (--no-jawt), so that a native image links Skia in and links no AWT.
+# extended/skiko holds the script that builds the patched skiko-awt the JVM tests and the
+# development shell run on (scripts/publish-skiko-awt.sh).
 # The same pin as the window modules, fetched the same way, into .scratch/fork-skiko/<revision>/.
 # Prints the directory, which holds extended/skiko.
 set -euo pipefail
@@ -37,9 +37,9 @@ if ! git -C "$dest" fetch -q --depth 1 --filter=blob:none origin "$revision"; th
     exit 1
 fi
 git -C "$dest" -c advice.detachedHead=false checkout -q "$revision"
-[[ -f "$dest/extended/skiko/build-skiko-static-jvm.sh" ]] || {
+[[ -f "$dest/extended/skiko/build-skiko-awt.sh" ]] || {
     rm -rf "$dest"
-    echo "error: $revision of $fork has no extended/skiko/build-skiko-static-jvm.sh" >&2
+    echo "error: $revision of $fork has no extended/skiko/build-skiko-awt.sh" >&2
     exit 1
 }
 touch "$dest/.complete"

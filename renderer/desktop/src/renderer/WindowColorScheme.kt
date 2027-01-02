@@ -4,14 +4,11 @@ import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.Theme
 
 /**
- * The code a macOS window's appearance is set with through the fork's native image window:
- * one is light (Aqua), two is dark (DarkAqua), zero leaves the window on the application's
- * appearance, which follows the system as it changes.
+ * The code the fork's Windows window takes its light or dark from: one is light, two is dark,
+ * and zero leaves the window on the system's setting, which it follows as it changes.
  *
- * The window's appearance is what the material behind it is drawn in. The fork's window
- * backs the scene with an `NSVisualEffectView`, which takes its light or dark from the
- * window and knows nothing of the theme, so a light theme on a Mac set to dark is drawn
- * over a dark material and comes out grey unless the window is told.
+ * The window's frame, and the material behind it, are drawn in what it is given here and know
+ * nothing of the theme, so a light theme on a dark system needs the window told.
  */
 internal fun windowAppearanceCode(scheme: ColorScheme): Int = when (scheme) {
     ColorScheme.Light -> 1
@@ -22,8 +19,7 @@ internal fun windowAppearanceCode(scheme: ColorScheme): Int = when (scheme) {
 /**
  * Keeps one window on the colour scheme the application's theme resolves to.
  *
- * Shared by the macOS windows that have no window manager to read each window's theme
- * after every batch: the Kotlin/Native window and the native image's AppKit window. Each
+ * For a window that has no window manager to read its theme after every batch. The window
  * gives [apply] its own way of setting the appearance, and calls [follow] once before the
  * first frame, so the window is not drawn in the wrong material and corrected a moment
  * later, and again whenever the theme changes. A theme that names no scheme, or no theme

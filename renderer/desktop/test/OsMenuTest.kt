@@ -15,8 +15,6 @@ import dev.darkpyonix.composerust.foundation.OsMenuResult
 import dev.darkpyonix.composerust.foundation.normalizeOsMenu
 import dev.darkpyonix.composerust.foundation.resolveOsMenuPath
 import dev.darkpyonix.composerust.protocol.IconRole
-import dev.darkpyonix.composerust.ui.platform.NativeMenuEntry
-import dev.darkpyonix.composerust.ui.platform.toOsMenuEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -152,10 +150,5 @@ class OsMenuTest {
         setContent { seen = LocalOsMenuPresenter.current }
         waitForIdle()
         assertNull(seen, "without a presenter, entry menus stay drawn")
-    }
-
-    @Test
-    fun fr33_2_text_menu_entry_converts_to_an_item() {
-        assertEquals(Item(id = 2, label = "Paste", enabled = false), NativeMenuEntry("Paste", enabled = false).toOsMenuEntry(2))
     }
 }

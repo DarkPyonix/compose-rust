@@ -1,12 +1,12 @@
 # Windows C compile check -- compiles the C the Windows build compiles, with MSVC, on every
-# pull request that touches it. No linking, no native-image, no Kotlin.
+# pull request that touches it. No linking, no Kotlin.
 #
 # native-renderer.yml builds the whole Windows renderer, but it takes an hour, so it does not
 # run on pull requests. A C-mode compile error therefore used to surface on real hardware.
 # This job takes under a minute and fails on the pull request instead.
 #
-# The flags are the ones build-native-windows.ps1 passes to cl.exe. If that script changes
-# them or adds a source, change them here as well. The window and the toasts are the Compose
+# The sources are the ones desktop/scripts/build-windows.sh compiles into the renderer kit. If
+# that script adds one, add it here as well. The window and the toasts are the Compose
 # fork's extended/window/windows-shared at the pinned WINDOW_REVISION, so moving the pin runs
 # this too.
 
@@ -37,12 +37,10 @@ jobs:
         shell: pwsh
         run: |
           $sources = @(
-            (Join-Path "renderer/desktop/c" "renderer_entry.c"),
             (Join-Path $env:WINDOW_C "win32_window.c"),
             (Join-Path $env:WINDOW_C "win32_notifications.c"),
             (Join-Path $env:WINDOW_C "win32_media_controls.c"),
             (Join-Path $env:WINDOW_C "win32_file_dialog.c"),
-            (Join-Path "renderer/desktop/c" "dxc_avif_graal.c"),
             (Join-Path "renderer/windows/native" "dxc_wic_avif.c")
           )
           New-Item -ItemType Directory -Force -Path obj | Out-Null

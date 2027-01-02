@@ -20,8 +20,8 @@ screenshot is Ember's large icon. Everything else is what will be submitted.
       `https://darkpyonix.dev/.well-known/org.flathub.VerifiedApps.txt`; the Worker
       serves it.
 - [ ] Publish an Ember release on `DarkPyonix/darkpyonix-ember` with one archive per
-      architecture. Each archive holds a top directory with the `ember` executable and the
-      renderer in `lib/` beside it. Default asset names: `ember-linux-x64.tar.gz` and
+      architecture. Each archive holds a top directory with the `ember` executable, which has
+      the renderer inside it. Default asset names: `ember-linux-x64.tar.gz` and
       `ember-linux-arm64.tar.gz`.
 - [ ] Commit a screenshot to the Ember repository and tag the release. The listing points at
       it through raw.githubusercontent.com pinned to that tag; the packager refuses a URL

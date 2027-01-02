@@ -2,9 +2,9 @@ package dev.darkpyonix.composerust.foundation
 
 /**
  * The calls of the Windows media transport controls in the Compose fork's
- * `windows-shared/c/win32_media_controls.c` (`dxc_media_controls_*`). The Kotlin/Native
- * renderer and the native image reach the same C by different means, and a test stands in
- * for both, so the logic over them is written once in [MediaTransportControls].
+ * `windows-shared/c/win32_media_controls.c` (`dxc_media_controls_*`). The logic
+ * over them is in [MediaTransportControls], apart from the calls, so a test can stand in for
+ * the C.
  */
 interface MediaTransportCalls {
     /** Attaches to the shown window. False while there is none yet; asked again later. */

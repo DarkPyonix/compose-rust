@@ -10,14 +10,9 @@
 # then one executable with the renderer, Skia and ICU inside, needing only the system's own
 # frameworks.
 #
-# The two symbols the Host calls are the same ones the desktop build exports, with the same
-# names and the same signatures: compose_rust_renderer_run and
-# compose_rust_renderer_request_frame. There is no isolate and therefore no C shim here;
-# see staticlib/src/IosEntryPoints.kt, which both platforms share.
-#
-# What this is instead of: the native image the desktop script builds carries a Java
-# runtime, and most of what that weighs is the runtime rather than anything drawn. Compose
-# publishes this platform as a target of its own, so here none of it is needed.
+# The Host calls two symbols, compose_rust_renderer_run and
+# compose_rust_renderer_request_frame. There is no C shim: see staticlib/src/IosEntryPoints.kt,
+# which both platforms share.
 #
 # Usage: build-macos.sh [--release]
 set -euo pipefail
@@ -91,9 +86,8 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR" "$LOG_DIR"
 
 # Compiling the module gives us the klib and, in the debug log, the exact set of dependency
-# klibs the compiler resolved. Scraping the build's own log is how the desktop script gets
-# its classpath too (build-native.sh reads java.class.path from the JVM run): the linking
-# step must be handed exactly what the compile used, not a list maintained by hand.
+# klibs the compiler resolved: the linking step must be handed exactly what the compile used,
+# not a list maintained by hand.
 build_log="$LOG_DIR/$amper_platform-build.log"
 # Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
 source "$PROJECT_DIR/scripts/webview-variant.sh"

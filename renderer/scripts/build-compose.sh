@@ -182,7 +182,7 @@ REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
 # keywords (`CursorShape`, fork #282), the Windows caption strip as tall as its title bar style
 # asks (`Win32Chrome.NORMAL_CAPTION_HEIGHT` and `dxc_native_window_configure_caption_height`,
 # fork #281), the toasts calling what `dxc_notify_set_wake` registered instead of a renderer
-# symbol (fork #296; the renderer registers its frame request in renderer_entry.c and
+# symbol (fork #296; the renderer registers its frame request in
 # Win32Notifications.kt), UI Automation patterns (fork #261), Windows and Linux native views
 # (fork #262, #268), the GDI route as the Windows default with a composition wait per drag step
 # (fork #259, #277) and the GraalVM vertical resize sync (fork #273).

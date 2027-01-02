@@ -1,8 +1,7 @@
 """Assembling, signing and wrapping real bundles. macOS only: codesign, ditto and hdiutil.
 
 The executables are built from one line of C, so these run in seconds and need no Rust
-build. What a compose-rust executable adds, a renderer library loaded from where the
-build found it, is made with a stand-in library linked the same way.
+build. A compose-rust executable has the renderer inside it, so one file is all it is.
 """
 
 import contextlib
@@ -30,32 +29,6 @@ def compile_c(source, out, *flags):
     )
 
 
-def renderer_and_executable(scratch, install_name=None):
-    """A stand-in renderer directory and an executable linked against it.
-
-    By default the library is named by its absolute path, as the crate's build names the
-    real one; both have header room for the longer relative name, which rustc asks for too.
-    """
-    renderer = Path(scratch) / "renderer" / "lib"
-    renderer.mkdir(parents=True)
-    library = renderer / bundle.RENDERER_LIBRARY
-    compile_c(
-        "int compose_rust_renderer_stand_in(void) { return 0; }",
-        library, "-dynamiclib", "-install_name", install_name or str(library),
-    )
-    compile_c(
-        "int skiko_stand_in(void) { return 0; }",
-        renderer / "libskiko-stand-in.dylib", "-dynamiclib",
-    )
-    executable = Path(scratch) / "sample-demo"
-    compile_c(
-        "int compose_rust_renderer_stand_in(void);\n"
-        "int main(void) { return compose_rust_renderer_stand_in(); }",
-        executable, str(library),
-    )
-    return renderer, executable
-
-
 def detach(image):
     """Lets go of a disk image if it is attached.
 
@@ -76,7 +49,8 @@ def detach(image):
 class Bundle(unittest.TestCase):
     def setUp(self):
         self.scratch = scratch(self, "packager-bundle-")
-        self.renderer, self.executable = renderer_and_executable(self.scratch)
+        self.executable = self.scratch / "sample-demo"
+        compile_c("int main(void) { return 0; }", self.executable)
         meta = metadata.with_overrides(metadata.load(project(self, CARGO, DIOXUS)), icon=ICON)
         self.app = bundle.sign(bundle.assemble(meta, self.executable, self.scratch / "out"))
 
@@ -92,24 +66,28 @@ class Bundle(unittest.TestCase):
         self.assertIs(info["NSHighResolutionCapable"], True)
         self.assertFalse([key for key in info if key.startswith("SU")])
 
-    def test_fr22_6_2_renderer_directory_travels_whole_and_is_loaded_relatively(self):
-        lib = self.app / "Contents" / "Frameworks" / "lib"
-        self.assertTrue((lib / bundle.RENDERER_LIBRARY).is_file())
-        self.assertTrue((lib / "libskiko-stand-in.dylib").is_file())
-        self.assertIn(
-            "@executable_path/../Frameworks/lib/" + bundle.RENDERER_LIBRARY,
-            bundle.load_commands(self.app / "Contents" / "MacOS" / "sample-demo"),
+    def test_fr22_6_2_a_library_from_the_build_machine_is_reported(self):
+        # A path on the machine that built it is not on the reader's Mac.
+        library = self.scratch / "libelsewhere.dylib"
+        compile_c("int elsewhere(void) { return 0; }", library,
+                  "-dynamiclib", "-install_name", str(library))
+        executable = self.scratch / "sample-linked"
+        compile_c("int elsewhere(void);\nint main(void) { return elsewhere(); }",
+                  executable, str(library))
+        meta = metadata.load(project(self, CARGO, DIOXUS))
+        app = bundle.assemble(meta, executable, self.scratch / "linked")
+        self.assertEqual(
+            bundle.absolute_references(app), [f"Contents/MacOS/sample-demo loads {library}"]
         )
         self.assertEqual(bundle.absolute_references(self.app), [])
 
     def test_fr22_6_14_every_piece_of_code_is_signed_ad_hoc(self):
         subprocess.run(["codesign", "--verify", "--strict", "--deep", str(self.app)], check=True)
         self.assertEqual(bundle.unsigned_code(self.app), [])
-        for path in (
-            self.app,
-            self.app / "Contents/Frameworks/lib" / bundle.RENDERER_LIBRARY,
-            self.app / "Contents/Frameworks/lib/libskiko-stand-in.dylib",
-        ):
+        helper = self.app / "Contents/MacOS/a-helper"
+        compile_c("int main(void) { return 0; }", helper)
+        bundle.sign(self.app)
+        for path in (self.app, helper):
             details = subprocess.run(
                 ["codesign", "-dv", str(path)], capture_output=True, text=True
             ).stderr
@@ -130,48 +108,29 @@ class Bundle(unittest.TestCase):
         macos = app / "Contents" / "MacOS"
         for name in ("a-helper", "z-helper"):
             compile_c("int main(void) { return 0; }", macos / name)
-        for path in [*macos.iterdir(), *(app / "Contents/Frameworks/lib").iterdir()]:
+        for path in macos.iterdir():
             subprocess.run(["codesign", "--remove-signature", str(path)], check=True)
         bundle.sign(app)
         self.assertEqual(bundle.unsigned_code(app), [])
         self.assertEqual(subprocess.run([str(macos / "sample-demo")]).returncode, 0)
 
     def test_fr22_6_14_the_signed_application_runs(self):
-        # The point of signing at all: Apple silicon kills unsigned arm64 code on sight,
-        # and rewriting the load command left the linker's signature invalid.
+        # The point of signing at all: Apple silicon kills unsigned arm64 code on sight.
         result = subprocess.run([str(self.app / "Contents" / "MacOS" / "sample-demo")])
         self.assertEqual(result.returncode, 0)
 
     def test_fr22_6_14_code_whose_signature_broke_is_reported(self):
-        library = self.app / "Contents/Frameworks/lib/libskiko-stand-in.dylib"
-        with open(library, "ab") as handle:
+        helper = self.app / "Contents/MacOS/a-helper"
+        compile_c("int main(void) { return 0; }", helper)
+        bundle.sign(self.app)
+        with open(helper, "ab") as handle:
             handle.write(b"\0changed after signing")
         problems = bundle.unsigned_code(self.app)
-        self.assertTrue(any("libskiko-stand-in.dylib" in problem for problem in problems))
-
-    def test_fr22_6_2_a_renderer_named_through_rpath_needs_its_directory_given(self):
-        scratch = self.scratch / "rpath"
-        renderer, executable = renderer_and_executable(
-            scratch, install_name="@rpath/" + bundle.RENDERER_LIBRARY
-        )
-        meta = metadata.load(project(self, CARGO, DIOXUS))
-        with self.assertRaisesRegex(metadata.PackagingError, "--renderer-dir"):
-            bundle.assemble(meta, executable, scratch / "out")
-        app = bundle.assemble(meta, executable, scratch / "out", renderer_dir=renderer)
-        self.assertIn(
-            "@executable_path/../Frameworks/lib/" + bundle.RENDERER_LIBRARY,
-            bundle.load_commands(app / "Contents/MacOS/sample-demo"),
-        )
-
-    def test_fr22_6_2_a_renderer_directory_holding_data_is_refused_by_name(self):
-        (self.renderer / "fonts.conf").write_text("data")
-        meta = metadata.load(project(self, CARGO, DIOXUS))
-        with self.assertRaisesRegex(metadata.PackagingError, "fonts.conf"):
-            bundle.assemble(meta, self.executable, self.scratch / "again")
+        self.assertTrue(any("a-helper" in problem for problem in problems))
 
     def test_fr22_6_2_one_executable_is_the_whole_bundle_with_its_icon_and_metadata(self):
         # The renderer linked into the executable: the bundle holds that file, the icon and
-        # the metadata, and no Frameworks directory waiting for a library that never comes.
+        # the metadata, and no Frameworks directory.
         scratch = self.scratch / "single"
         scratch.mkdir()
         executable = scratch / "sample-demo"

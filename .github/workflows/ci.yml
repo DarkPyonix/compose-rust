@@ -5,8 +5,7 @@ on:
     inputs:
       suites:
         # all (the default, what a release check runs, every job that gates a merge), fast (the
-        # Rust, JVM and script tests, the Windows C compile and the GraalVM renderer smoke,
-        # about two hours), measure (the resize timings, which test_windows_resize reports only
+        # Rust, JVM and script tests and the Windows C compile), measure (the resize timings, which test_windows_resize reports only
         # when asked), owner_checks (the owner-checks sample alone, on the desktop, uploaded as
         # owner-checks-<os> downloads), memory_report (the blank window's memory on Linux and
         # Windows, reported only and never part of all), publish_schema_renderer (builds the
@@ -35,7 +34,6 @@ jobs:
     outputs:
       test: ${{ steps.choose.outputs.test }}
       test_apple_silicon: ${{ steps.choose.outputs.test_apple_silicon }}
-      test_graalvm_renderer: ${{ steps.choose.outputs.test_graalvm_renderer }}
       windows_static_kit: ${{ steps.choose.outputs.windows_static_kit }}
       windows_static_consumer: ${{ steps.choose.outputs.windows_static_consumer }}
       test_windows_resize: ${{ steps.choose.outputs.test_windows_resize }}
@@ -75,11 +73,6 @@ jobs:
     uses: ./.github/workflows/test.yml
     with:
       part: rust_apple_silicon
-    secrets: inherit
-  test_graalvm_renderer:
-    if: needs.plan.outputs.test_graalvm_renderer == 'true'
-    needs: plan
-    uses: ./.github/workflows/test-graalvm-renderer.yml
     secrets: inherit
   # The Windows static renderer is the longest job of a run, and six jobs below need it.
   # It is built here once, and they take it from this run instead of each building the same

@@ -19,8 +19,7 @@ import org.jetbrains.skiko.currentSystemTheme
  *
  * Compose's own `isSystemInDarkTheme()` reads the value once on this platform and never
  * looks again, so a window opened in light mode stays light for the rest of its life while
- * every other application on screen changes. That was confirmed on both the JVM and the
- * native image, which rules out the reachability metadata and leaves the API itself.
+ * every other application on screen changes.
  *
  * Skiko's `currentSystemTheme` is re-read on every access, so polling it turns a one time
  * reading into something that follows the system. A second is slow enough to cost nothing
@@ -33,7 +32,7 @@ import org.jetbrains.skiko.currentSystemTheme
 internal fun rememberSystemDark(): State<Boolean> {
     val state = remember { mutableStateOf(systemIsDarkNow()) }
     // The same monitor the Kotlin/Native window uses, polled here because the setting is
-    // read through the toolkit-free theme query rather than announced.
+    // read rather than announced.
     val monitor = remember { SystemDarkMonitor(read = ::systemIsDarkNow, onChange = { state.value = it }) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.Default) {
@@ -49,6 +48,4 @@ internal fun rememberSystemDark(): State<Boolean> {
 /** The system's setting, read now. */
 internal fun systemIsDarkNow(): Boolean = currentSystemTheme == SystemTheme.DARK
 
-internal const val SYSTEM_DARK_POLL_MILLIS = 1_000L
-
-private const val POLL_INTERVAL_MILLIS = SYSTEM_DARK_POLL_MILLIS
+private const val POLL_INTERVAL_MILLIS = 1_000L

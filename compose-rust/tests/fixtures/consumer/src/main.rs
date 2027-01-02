@@ -12,10 +12,8 @@
 //! `--self-check` opens the window as well and exits 0 only if the renderer drew. Starting
 //! is not enough to prove that: on Linux the renderer looks the Host's functions up in the
 //! executable only once it runs, so an application that started cleanly could still die
-//! with "undefined symbol" the moment the window came up. With `COMPOSE_RUST_AUTOEXIT_MS`
-//! set the renderer closes its window and the check waits for that, so a clean shutdown is
-//! part of what passes. Without it, for a renderer that cannot close its own window (the
-//! Kotlin/Native one on Linux), the check ends the process itself once the frames are in.
+//! with "undefined symbol" the moment the window came up. The renderer keeps its window open
+//! until it is closed, so the check ends the process itself once the frames are in.
 //!
 //! `--deep-tree=<depth>`, with `--self-check`, puts a tree nested that many levels deep under
 //! the screen: columns, rows and boxes in turn, each with modifiers, inside a scrolling
@@ -681,9 +679,7 @@ fn main() {
             println!("self-check: a tree {deep_tree} levels deep is under the screen");
             let _ = std::io::Write::flush(&mut std::io::stdout());
         }
-        if std::env::var_os("COMPOSE_RUST_AUTOEXIT_MS").is_none() {
-            end_when_drawn();
-        }
+        end_when_drawn();
         // An icon as large as applications ship. It comes in the first batch, before the renderer
         // has a window, and a renderer that has to make it smaller does so there.
         let window = compose_rust::schema::Window::new().with_icon(compose_rust::asset::asset(

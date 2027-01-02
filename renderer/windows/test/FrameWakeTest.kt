@@ -1,1 +1,1 @@
-../../desktop/test/FrameWakeTest.kt
+../../linux/test/FrameWakeTest.kt

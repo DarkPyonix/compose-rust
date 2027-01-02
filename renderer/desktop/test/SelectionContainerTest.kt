@@ -96,7 +96,7 @@ private class RecordingClipboard : Clipboard {
     override suspend fun getClipEntry(): ClipEntry? = null
 
     override suspend fun setClipEntry(clipEntry: ClipEntry?) {
-        // The toolkit-free Compose answers a copy with plain text or an AnnotatedString, and
+        // The fork's Compose answers a copy with plain text or an AnnotatedString, and
         // upstream's with a Transferable. Either is what a copy produced.
         copied = when (val native = clipEntry?.nativeClipEntry) {
             is String -> native

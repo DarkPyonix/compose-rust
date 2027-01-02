@@ -1,12 +1,9 @@
 // Walks the macOS accessibility tree of a running process and prints it.
 //
-// Used to compare what the native-image desktop build exposes against what the JVM
-// development shell exposes; the two trees have to have the same shape.
-//
 // VoiceOver itself needs a human, but the tree VoiceOver reads is the same one the
 // Accessibility API exposes, so an empty or role-less tree here is a real failure and a
-// tree with labelled text fields and buttons is real evidence that the bridge survived
-// the native-image build.
+// tree with labelled text fields and buttons is real evidence that the renderer hands its
+// semantics over.
 //
 // Usage: swift ax-dump.swift <pid> [maxDepth]
 //

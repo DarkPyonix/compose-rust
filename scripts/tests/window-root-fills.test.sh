@@ -13,7 +13,7 @@ status=0
 fail() { echo "FAIL: $1"; status=1; }
 
 # The window entry points: each native platform's own sources (not the shared symlinks into
-# the interpreter) and the desktop window files beside the interpreter.
+# the interpreter) and the JVM development shell's files beside the interpreter.
 files=()
 for dir in macos linux windows; do
     while IFS= read -r f; do files+=("$f"); done < <(find "$repo_root/renderer/$dir/src" -name '*.kt' -not -path '*/shared/*' -type f)
@@ -36,14 +36,9 @@ fi
 
 for entry in macos/src/MacosRenderer.kt macos/src/MacosMultiWindow.kt linux/src/LinuxRenderer.kt \
     windows/src/WindowsRenderer.kt windows/src/WindowsMultiWindow.kt \
-    desktop/src/NativeWindowShell.kt desktop/src/SingleWindowBackend.kt; do
+    desktop/src/SingleWindowBackend.kt; do
     grep -q 'WindowContent(' "$repo_root/renderer/$entry" || fail "renderer/$entry no longer draws through WindowContent"
 done
-
-# The GraalVM Windows window draws through SingleWindowHostContent, which is WindowContent
-# for the one window, or for the active window of several (checked above in its own file).
-grep -qE '(SingleWindowHostContent|[^A-Za-z]WindowContent)\(' "$repo_root/renderer/desktop/src/Win32Window.kt" ||
-    fail "renderer/desktop/src/Win32Window.kt no longer draws through WindowContent"
 
 [[ $status -eq 0 ]] && echo "every window's root fills the window: ok"
 exit $status

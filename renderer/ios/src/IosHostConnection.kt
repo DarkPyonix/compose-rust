@@ -25,22 +25,19 @@ import dev.darkpyonix.composerust.protocol.Protocol
 import dev.darkpyonix.composerust.runtime.HostConnection
 
 /**
- * The real Host boundary on iOS. The counterpart of `NativeHostConnection`.
+ * The real Host boundary on Kotlin/Native: iOS, macOS, Linux and Windows.
  *
- * Same five `compose_rust_host_*` functions, same `MutationBatch` record, same rule that a
- * batch is decoded and released inside the call that produced it. Two things differ from the
- * desktop renderer, both consequences of Kotlin/Native rather than GraalVM:
+ * The five `compose_rust_host_*` functions, with the rule that a batch is decoded and released
+ * inside the call that produced it.
  *
- * - The Host's symbols are found by name on the running image instead of GraalVM's
- *   `@CFunction`. Kotlin/Native can only declare a C function through cinterop, which needs a
- *   `.def` file and a header at build time; the renderer is a static library linked into a
- *   Host executable that does not exist yet when this compiles. `dlsym(RTLD_NOW image, name)`
- *   resolves against whatever finally links it, which is the same late binding the macOS
- *   build gets from `-undefined dynamic_lookup`. The lookup happens once, not per call.
- *   Linux is the exception: an ELF executable exports nothing it was not asked to, so the
- *   static archive there refers to the Host's functions at link time instead, through a
- *   cinterop definition generated from the boundary schema.
- * - Foreign memory is read through `CPointer`, not `Pointer`.
+ * - The Host's symbols are found by name on the running image. Kotlin/Native can only declare a
+ *   C function through cinterop, which needs a `.def` file and a header at build time; the
+ *   renderer is a static library linked into a Host executable that does not exist yet when
+ *   this compiles. `dlsym(RTLD_NOW image, name)` resolves against whatever finally links it.
+ *   The lookup happens once, not per call. Linux is the exception: an ELF executable exports
+ *   nothing it was not asked to, so the static archive there refers to the Host's functions at
+ *   link time instead, through a cinterop definition generated from the boundary schema.
+ * - Foreign memory is read through `CPointer`.
  */
 class IosHostConnection : HostConnection {
     // Pinned for each call, so it is a plain array the Host reads in place. It grows when

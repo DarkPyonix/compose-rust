@@ -26,7 +26,7 @@ check true "a docs change beside Rust source" docs/notes/plan.txt compose-rust/s
 check true "the macOS renderer" renderer/macos/src/Main.kt
 check true "a root file nobody listed" Cargo.toml
 check true "a script under scripts/" scripts/check.sh
-check true "Windows desktop sources the JVM job compiles" renderer/desktop/src/NativeWindowShell.kt
+check true "desktop sources the JVM job compiles" renderer/desktop/src/SingleWindowBackend.kt
 # Wiring: test.yml must be valid, and the macOS legs must leave the matrices. Read as text
 # (PyYAML is not on every runner, and a check that skips there proves nothing).
 wf="$repo_root/.github/workflows/test.yml"

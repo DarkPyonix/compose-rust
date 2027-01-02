@@ -32,13 +32,7 @@ fi
 
 # The real checkout must pass its own check, and every renderer build script must call it.
 if bash "$check" "$repo_root" >/dev/null 2>&1; then pass "this checkout has its symlinks"; else fail "this checkout has its symlinks"; fi
-for s in build-windows.sh build-macos.sh build-linux.sh build-ios.sh build-native.sh build-native-linux.sh; do
+for s in build-windows.sh build-macos.sh build-linux.sh build-ios.sh; do
   if grep -q "require-symlinks.sh" "$repo_root/renderer/desktop/scripts/$s"; then pass "$s runs the check"; else fail "$s runs the check"; fi
 done
-if grep -q "ReparsePoint" "$repo_root/renderer/desktop/scripts/build-native-windows.ps1" \
-  && grep -q "core.symlinks" "$repo_root/renderer/desktop/scripts/build-native-windows.ps1"; then
-  pass "build-native-windows.ps1 runs the check"
-else
-  fail "build-native-windows.ps1 runs the check"
-fi
 exit $red

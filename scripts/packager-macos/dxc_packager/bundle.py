@@ -5,20 +5,14 @@ Layout of what this makes:
     Name.app/Contents/
         Info.plist, PkgInfo
         MacOS/<executable>
-        Frameworks/lib/        the renderer's own lib directory, whole, when the
-                               executable loads the renderer as a library (the GraalVM
-                               path); absent for one executable with the renderer inside
         Resources/AppIcon.icns
 
-The renderer directory goes to Frameworks/lib and not straight into Frameworks because AWT
-reads its companions from the parent of the renderer's directory plus "lib"; that is
-scripts/bundle-renderer.sh's finding, and that script is what points the executable at the
-copy. An executable that is the whole application (one native image with the renderer
-linked in) has no renderer library, and then there is nothing to copy.
+The executable is the whole application: the renderer is linked into it, so the bundle has
+no Frameworks directory and nothing in the executable is rewritten.
 
 Every bundle is signed ad hoc (`codesign --sign -`). That is not optional: Apple silicon
-runs no arm64 code without a signature, and copying a library or rewriting its load
-commands invalidates the one the linker left. An ad hoc signature names no developer, so
+runs no arm64 code without a signature, and the one the linker leaves covers the
+executable alone, not the bundle around it. An ad hoc signature names no developer, so
 Gatekeeper does not let a downloaded copy open without the person's say-so (see
 install-notes.txt), but once it is open nothing else differs.
 """
@@ -35,9 +29,6 @@ from pathlib import Path
 from . import plist as plists
 from .metadata import PackagingError
 
-RENDERER_LIBRARY = "libcompose_rust_renderer.dylib"
-REPOSITORY = Path(__file__).resolve().parents[3]
-BUNDLE_RENDERER = REPOSITORY / "scripts" / "bundle-renderer.sh"
 INSTALL_NOTES = Path(__file__).resolve().parent / "install-notes.txt"
 
 
@@ -73,46 +64,6 @@ def load_commands(path):
         )
         if name not in own
     ]
-
-
-def renderer_reference(executable):
-    """How the executable names the renderer library, or None if it does not load one."""
-    for path in load_commands(executable):
-        if path.endswith("/" + RENDERER_LIBRARY):
-            return path
-    return None
-
-
-def renderer_dir_of(executable, explicit=None):
-    """The directory to copy the renderer from, or None for an executable without one.
-
-    The crate's build records the renderer's absolute path in the executable, and that
-    path is where the directory is. An executable that names it through @rpath (what the
-    first published crate did) does not say where it is, and `explicit` has to.
-    """
-    reference = renderer_reference(executable)
-    if reference is None:
-        if explicit is not None:
-            raise PackagingError(
-                f"--renderer-dir was given, but {executable} does not load "
-                f"{RENDERER_LIBRARY}; it is either the whole application already or not a "
-                f"compose-rust executable"
-            )
-        return None
-    if explicit is not None:
-        return Path(explicit)
-    if reference.startswith("@executable_path/"):
-        raise PackagingError(
-            f"{executable} already loads the renderer relative to itself ({reference}); "
-            f"package the executable cargo built, not one taken from a bundle"
-        )
-    if not reference.startswith("/"):
-        raise PackagingError(
-            f"{executable} loads the renderer as {reference}, which does not say where the "
-            f"renderer is. Pass --renderer-dir with the directory that holds "
-            f"{RENDERER_LIBRARY}."
-        )
-    return Path(reference).parent
 
 
 def is_mach_o(path):
@@ -163,7 +114,6 @@ def assemble(
     out_dir,
     *,
     extra_plist=None,
-    renderer_dir=None,
 ):
     """Build Name.app in `out_dir` and return its path. Replaces one already there."""
     executable = Path(executable)
@@ -181,32 +131,6 @@ def assemble(
     staged = contents / "MacOS" / metadata.executable
     shutil.copy2(executable, staged)
     os.chmod(staged, 0o755)
-
-    renderer = renderer_dir_of(executable, renderer_dir)
-    if renderer is not None:
-        if not (renderer / RENDERER_LIBRARY).exists():
-            raise PackagingError(f"there is no {RENDERER_LIBRARY} in {renderer}")
-        # Contents/Frameworks may hold only code. codesign seals anything else there as an
-        # unsigned subcomponent and refuses the bundle, so say which file it is now rather
-        # than leave the person to read that out of a codesign failure. The macOS renderer
-        # directory is all dylibs today.
-        strays = [
-            str(path.relative_to(renderer))
-            for path in sorted(renderer.rglob("*"))
-            if path.is_file() and not is_mach_o(path)
-        ]
-        if strays:
-            raise PackagingError(
-                f"the renderer directory {renderer} holds files that are not code "
-                f"({', '.join(strays)}). Contents/Frameworks/lib may hold only code, so "
-                f"these would make the bundle unsignable; data the renderer reads belongs "
-                f"in Contents/Resources."
-            )
-        # symlinks=True keeps the directory as it was laid out; nothing in it is a link
-        # today, and a link pointing outside the bundle would be refused by codesign.
-        # Frameworks exists only then: a bundle of one executable has nothing to put there.
-        shutil.copytree(renderer, contents / "Frameworks" / "lib", symlinks=True)
-        run(["bash", str(BUNDLE_RENDERER), str(staged), "../Frameworks/lib"])
 
     if metadata.icon is not None:
         make_icns(metadata.icon, contents / "Resources" / "AppIcon.icns")
@@ -233,14 +157,11 @@ def sign(app):
     # in it is unsigned, which is how the linker leaves everything it makes for Intel. So the
     # main executable is left to the last line, which signs it with the app.
     main = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleExecutable"]
-    for folder in (contents / "Frameworks" / "lib", contents / "MacOS"):
-        if not folder.is_dir():
+    for path in sorted((contents / "MacOS").rglob("*")):
+        if path == contents / "MacOS" / main:
             continue
-        for path in sorted(folder.rglob("*")):
-            if path == contents / "MacOS" / main:
-                continue
-            if path.is_file() and not path.is_symlink() and is_mach_o(path):
-                _codesign(path)
+        if path.is_file() and not path.is_symlink() and is_mach_o(path):
+            _codesign(path)
 
     _codesign(app)
     run(["codesign", "--verify", "--strict", "--deep", "--verbose=2", str(app)])

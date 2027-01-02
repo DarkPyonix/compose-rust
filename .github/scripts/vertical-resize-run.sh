@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Runs an application with DXC_VRESIZE_PROBE=1, which drags its window's bottom edge and
 # then its top edge with mouse events and samples where the content is on the screen while
-# it does (the probe is in the fork's macOS windows: VerticalResizeProbe.kt for
-# Kotlin/Native, appkit_vresize_probe.h for the native image). Waits for the probe's last
-# line, stops the application and leaves the log for vertical-resize-check.sh.
+# it does (the probe is VerticalResizeProbe.kt in the fork's macOS window). Waits for
+# the probe's last line, stops the application and leaves the log for vertical-resize-check.sh.
 #
 # Usage: vertical-resize-run.sh <application> <output directory> <label>
 set -uo pipefail

@@ -14,8 +14,8 @@ fail() { echo "FAIL  $1"; red=1; }
 pass() { echo "ok    $1"; }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 
-modules=(macos ios linux windows desktop android)
-backends='AppleWebViewHost|LinuxWebViewHost|WindowsWebViewHost|GraalWebViewHost|AndroidWebViewHost|compose\.window\.(apple|linux|windows|graalvm|android)\.webview'
+modules=(macos ios linux windows android)
+backends='AppleWebViewHost|LinuxWebViewHost|WindowsWebViewHost|AndroidWebViewHost|compose\.window\.(apple|linux|windows|android)\.webview'
 
 for m in "${modules[@]}"; do
   yaml="$renderer/$m/module.yaml"
@@ -36,18 +36,16 @@ for m in macos ios linux windows android; do
   check "$m: the interpreter's WebView node is shared" \
     "[[ -L '$renderer/$m/src/shared/HostWebView.kt' ]]"
 done
+check "desktop: no source names a webview backend" \
+  "! grep -rElq '$backends' '$renderer/desktop/src'"
 check "HostWebView.kt names no toolkit type" \
   "! grep -q 'org.thisisthepy' '$renderer/desktop/src/renderer/HostWebView.kt'"
 
-for s in build-macos.sh build-ios.sh build-linux.sh build-windows.sh build-native.sh build-native-linux.sh; do
+for s in build-macos.sh build-ios.sh build-linux.sh build-windows.sh; do
   f="$renderer/desktop/scripts/$s"
   check "$s chooses the variant" "grep -q 'webview_variant_begin' '$f'"
   check "$s records which variant it built" "grep -q 'webview_variant_mark' '$f'"
 done
-ps1="$renderer/desktop/scripts/build-native-windows.ps1"
-check "build-native-windows.ps1 chooses and records the variant" \
-  "grep -q 'Enter-WebViewVariant' '$ps1' && grep -q 'renderer.features' '$ps1'"
-
 build_rs="$repo_root/compose-rust/build.rs"
 check "the crate has a webview feature, off by default" \
   "grep -Eq '^webview = \\[' '$repo_root/compose-rust/Cargo.toml' && ! grep -E '^default = ' '$repo_root/compose-rust/Cargo.toml' | grep >/dev/null -c webview"
@@ -200,7 +198,5 @@ check "the fixture fails when no webview library is loaded after the first node"
 # window shows no web content must not load it, with the feature or without it.
 check "the Host links no WebKit framework" \
   "! grep -q 'framework=WebKit' '$repo_root/compose-rust/build.rs'"
-check "the GraalVM macOS image links no WebKit framework" \
-  "! grep -q 'NativeLinkerOption=WebKit' '$renderer/desktop/scripts/build-native.sh'"
 
 exit $red

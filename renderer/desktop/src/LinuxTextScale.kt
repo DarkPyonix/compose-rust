@@ -10,10 +10,8 @@ package dev.darkpyonix.composerust.ui.platform
 // XSETTINGS owner's property and the root window's resources are both properties, and a
 // changed property is an event.
 //
-// What is read where is the window's business and differs between the native image, which
-// reaches Xlib through C, and the Kotlin/Native window, which reaches it directly. What the
-// bytes mean, and which answer wins, is written once here and shared by both through a
-// symlink.
+// Reading them is the window's business. What the bytes mean, and which answer wins, is
+// written here, apart from the window, where a test on the JVM can check it.
 
 /**
  * What a Linux window can find out about the reader's text size.

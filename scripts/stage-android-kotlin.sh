@@ -5,7 +5,7 @@
 # publishes it.
 #
 # Android is the one platform where the Kotlin cannot be frozen ahead of time: the desktop
-# ships a native-image shared library and iOS a Kotlin/Native archive, but Android runs on
+# and iOS ship a Kotlin/Native archive, but Android runs on
 # ART and the Kotlin has to be compiled by the application's own Gradle build. It has to
 # travel as source, and dx's Gradle template only accepts Maven coordinates for
 # dependencies, so there is no way to hand it a compiled artifact even if we built one.

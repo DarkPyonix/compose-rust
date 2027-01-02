@@ -18,15 +18,12 @@ echo "publish-window.sh publishes the webview hosts"
 
 bash -n "$script" || fail "publish-window.sh does not parse"
 
-grep -q 'add_webview_module graalvm/graalvm-webview' "$script" || fail "graalvm-webview is not published"
 grep -q 'add_webview_module apple-webview' "$script" || fail "apple-webview is not published"
 grep -q 'add_webview_module windows-webview' "$script" || fail "windows-webview is not published"
 grep -q '  - linux-webview' "$script" || fail "linux-webview is not in the per-architecture project"
 
 # Each next to its window: the same block that adds the window module.
-grep -A1 'graalvm/graalvm-linux graalvm/graalvm-windows)' "$script" | grep >/dev/null -c graalvm-webview ||
-    fail "graalvm-webview is not added with the GraalVM window modules"
-grep -A1 'modules+=(native/macos)' "$script" | grep >/dev/null -c apple-webview ||
+grep -A1 'modules+=(scene native/macos)' "$script" | grep >/dev/null -c apple-webview ||
     fail "apple-webview is not added with native/macos"
 grep -A1 'modules+=(windows-shared)' "$script" | grep >/dev/null -c windows-webview ||
     fail "windows-webview is not added with windows-shared"
@@ -45,9 +42,9 @@ grep -q 'platforms: \[ \$architecture \]/" "\$webview_module.all"' "$script" ||
 
 # Every desktop `#webview:` coordinate is one the script publishes.
 for coordinate in $(grep -ho '#webview: - org.thisisthepy.compose.window:[a-z0-9-]*' \
-        "$repo"/renderer/{desktop,macos,windows,linux}/module.yaml | sed 's/.*window://' | sort -u); do
+        "$repo"/renderer/{macos,windows,linux}/module.yaml | sed 's/.*window://' | sort -u); do
     case "$coordinate" in
-        graalvm-webview|apple-webview|windows-webview|linux-webview-linuxx64|linux-webview-linuxarm64) ;;
+        apple-webview|windows-webview|linux-webview-linuxx64|linux-webview-linuxarm64) ;;
         *) fail "a renderer asks for $coordinate, which publish-window.sh does not publish" ;;
     esac
 done
