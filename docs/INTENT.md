@@ -79,14 +79,14 @@ Rust에서 Compose API를 직접 호출하지 않습니다. GraalVM `@CEntryPoin
 
 | 플랫폼 | 방식 |
 |---|---|
-| 데스크톱 | **2026-10-03부터 AWT 없는 Kotlin/Native 정적 라이브러리가 기본입니다(D4). macOS와 Linux는 Kotlin/Native, Windows는 D18.** 이 칸의 나머지는 그 전의 GraalVM native-image 경로에 대한 기록입니다. native-image `--shared`. macOS는 **Liberica NIK Full**, Windows와 Linux는 upstream GraalVM. macOS에서는 선택의 여지가 없었습니다: upstream은 Darwin에서 AWT 지원을 건너뜁니다(oracle/graal#13272, 2026-09 기준 open). **세 플랫폼을 NIK으로 통일하려 시도했고 2026-09-23에 되돌렸습니다.** 동기는 분명합니다. upstream의 Windows AWT는 JDK DLL 열두 개를 이미지 옆에 내놓고 애플리케이션이 전부 들고 다녀야 해서 배포물이 16개 파일이고, macOS는 NIK이 같은 라이브러리를 `lib/static/`의 정적 아카이브로 실어 주어 4개입니다. Windows NIK에도 그 아카이브가 있다는 것까지 확인했습니다(`lib/static/windows-amd64/`에 `.lib` 52개). 막힌 곳은 링크가 아니라 그 다음입니다: **아카이브를 이미지에 넣는 것과 JVM이 "그 라이브러리는 이미 안에 있다"고 아는 것은 다른 일이고**, AWT의 `Toolkit.loadLibraries`는 런타임에 `System.loadLibrary("awt")`를 부릅니다. GraalVM은 macOS에서 AWT를 빌트인 라이브러리로 등록해 주고 Windows에서는 해 주지 않습니다. 우리가 등록하면 됩니다(skiko에 대해 `StaticSkikoFeature`가 하는 일과 같습니다). 작업은 `feat/windows-nik-static-awt`에 있고, 되돌린 이유는 **확인할 수단 없이 시도할 때마다 CI 한 사이클이 들고 그 사이 Windows 렌더러가 빌드되지 않는 상태로 남기 때문**입니다 |
+| 데스크톱 | AWT 없는 Kotlin/Native 정적 라이브러리입니다(D4). macOS와 Linux는 D4, Windows는 D18을 따릅니다. |
 | iOS | Kotlin/Native `-produce static` + `@CName` C 심볼 |
 | Android | 대상 플랫폼. ART라서 native-image가 불가능합니다. Kotlin/Android 앱이 Rust cdylib을 로드하고, 생성된 JNI 심을 씁니다(D9) |
 | Web | 대상 플랫폼. Compose wasmJs + Dioxus wasm. 브라우저에서 실행하는 것이라 앱이 웹뷰를 내장하는 것과는 다르고 C1에 해당하지 않습니다. 메모리는 하나를 공유하고, 호출은 JS를 거치지 않고 직접 갑니다. Renderer에서 Host로는 코드젠이 만든 wasm `call_indirect` 트램펄린을, 반대 방향은 wasm import를 그대로 씁니다(SPEC PR-6). 소유자 결정입니다: "Q7 JS 브릿지 갔다오는건 성능이 느려서 안된다. 직결하도록 해"(2026-09-19). 2026-10-03 재측정에서 트램펄린 호출은 Safari 26.5에서 4.35ns(JS 경유 12.45ns), Chrome 154에서 7.11ns(JS 경유 25.57ns)이고 메모리 공유도 그대로입니다(#54, PR #75). 생성된 경계를 트램펄린으로 바꾸는 작업은 #54 (d)입니다 |
 
 ### D4. 데스크톱 렌더러는 AWT 없이 만들고, 그것을 기본으로 배포한다
 
-> **현황(2026-10-17).** macOS와 Linux에서 develop이 배포하는 데스크톱 렌더러는 AWT 없는 Kotlin/Native 정적 렌더러입니다. 기본값 전환은 PR #113(3be2ec74, 2026-10-04 병합)으로 들어왔고 이슈 #22는 닫혔습니다(SPEC NFR-14). 실행 38823417678의 "One executable" 잡이 macOS와 Linux에서 이를 확인합니다. Windows는 아직 GraalVM native-image AWT 경로이고 PR #119, #174가 그것을 바꿉니다. compose-rust가 내는 길은 Kotlin/Native뿐입니다(소유자, 2026-10-17).
+> **현황(2027-01-02).** macOS, Linux, Windows의 데스크톱 렌더러는 AWT 없는 Kotlin/Native 정적 렌더러 하나입니다(SPEC NFR-14). GraalVM 경로는 소유자의 지시로 저장소에서 걷어 냈습니다(#59, #1478).
 
 **소유자의 결정입니다(2026-10-03).**
 
@@ -100,7 +100,7 @@ Rust에서 Compose API를 직접 호출하지 않습니다. GraalVM `@CEntryPoin
 
 - **배포되는 데스크톱 렌더러는 AWT를 쓰지 않습니다.** 렌더러가 자기 창을 직접 열고(macOS는 AppKit, Linux는 X11, Windows는 Win32), Compose의 장면(scene)을 그 창에 붙여 그립니다. 앱을 빌드하는 사람이 아무것도 고르지 않아도 이 경로가 나옵니다.
 - **macOS와 Linux는 Kotlin/Native입니다.** 렌더러는 Kotlin/Native 정적 라이브러리이고 Rust 실행 파일에 링크됩니다. JVM도 GraalVM native-image도 없습니다. **Windows는 D18을 따릅니다**(Kotlin/Native `mingwX64`, MSVC 실행 파일에 정적 링크).
-- **AWT 경로는 기본값에서 빠집니다.** GraalVM native-image로 AWT 위의 Compose Desktop을 싣는 경로(아래 이전 결정, D3의 데스크톱 행, D9-macOS)는 D18의 Windows 렌더러가 SPEC NFR-13을 통과하기 전까지 Windows가 지금 내는 것으로만 남고, 새 기능을 그 경로에 맞추지 않습니다.
+- **AWT 경로는 없습니다.** GraalVM native-image로 AWT 위의 Compose Desktop을 싣던 경로(아래 이전 결정, D9-macOS)는 2027-01-02에 걷어 냈습니다. AWT는 JVM 개발 셸(D7)에만 남습니다.
 - **C5는 움직이지 않습니다.** 창을 AWT가 아니라 렌더러가 가지므로, 입력기는 AWT의 IME 경로가 아니라 그 창이 Compose의 플랫폼 텍스트 입력에 이어 주는 경로로 들어옵니다(macOS `NSTextInputClient`, Windows IMM32/TSF, Linux XIM과 ibus/fcitx). Compose의 플랫폼 텍스트 입력을 우회하는 경로는 여전히 두지 않습니다. §6 IME 체크리스트와 §7 접근성은 이 빌드에서 확인하고, 실패는 이 경로에서 고칩니다. AWT 경로로 돌아가는 것은 고치는 방법이 아닙니다.
 - **창 코드는 Compose의 포크가 가집니다(D19).** 툴킷 없는 창과 Kotlin/Native 데스크톱 창은 Rust와 무관한 Compose의 일이므로 `compose-multiplatform-core-extended`로 옮깁니다. 옮기는 동안의 기준은 SPEC FR-19.8입니다.
 
@@ -124,6 +124,8 @@ ComposeScene과 커스텀 `PlatformContext`로 Rust가 창을 소유하는 경�
 - JNI 및 리플렉션 config. tracing agent는 **실제로 한글을 입력하면서** 돌려야 해당 경로가 잡힙니다
 - 문자셋/로케일 리소스, CJK 폰트 폴백
 
+데스크톱 빌드 도구에 대한 기록입니다. native-image `--shared`. macOS는 **Liberica NIK Full**, Windows와 Linux는 upstream GraalVM. macOS에서는 선택의 여지가 없었습니다: upstream은 Darwin에서 AWT 지원을 건너뜁니다(oracle/graal#13272, 2026-09 기준 open). **세 플랫폼을 NIK으로 통일하려 시도했고 2026-09-23에 되돌렸습니다.** 동기는 분명합니다. upstream의 Windows AWT는 JDK DLL 열두 개를 이미지 옆에 내놓고 애플리케이션이 전부 들고 다녀야 해서 배포물이 16개 파일이고, macOS는 NIK이 같은 라이브러리를 `lib/static/`의 정적 아카이브로 실어 주어 4개입니다. Windows NIK에도 그 아카이브가 있다는 것까지 확인했습니다(`lib/static/windows-amd64/`에 `.lib` 52개). 막힌 곳은 링크가 아니라 그 다음입니다: **아카이브를 이미지에 넣는 것과 JVM이 "그 라이브러리는 이미 안에 있다"고 아는 것은 다른 일이고**, AWT의 `Toolkit.loadLibraries`는 런타임에 `System.loadLibrary("awt")`를 부릅니다. GraalVM은 macOS에서 AWT를 빌트인 라이브러리로 등록해 주고 Windows에서는 해 주지 않습니다. 우리가 등록하면 됩니다(skiko에 대해 `StaticSkikoFeature`가 하는 일과 같습니다). 작업은 `feat/windows-nik-static-awt`에 있고, 되돌린 이유는 **확인할 수단 없이 시도할 때마다 CI 한 사이클이 들고 그 사이 Windows 렌더러가 빌드되지 않는 상태로 남기 때문**입니다.
+
 ### D5. UI 로컬 상태는 Kotlin에, 도메인 상태는 Rust에
 
 - **TextField는 비제어(uncontrolled) 위젯입니다.** 조합 중인 텍스트를 Rust로 왕복시키면 한글 조합이 깨집니다. Rust는 확정된 값(제출, 포커스 아웃, 디바운스)만 받고, 값을 바꿀 때는 조합이 끝난 뒤 명시적 명령으로만 바꿉니다.
@@ -137,9 +139,9 @@ C ABI는 `bytes`만 오가므로 타입 안전은 그 위에 얹습니다. 위�
 ### D7. 개발 경로와 배포 경로를 분리
 
 - 개발: Kotlin 렌더러를 JVM 위에서 구동해 hot reload와 `@Preview`를 씁니다.
-- 배포: 같은 소스를 native-image와 Kotlin/Native로 컴파일합니다.
+- 배포: 같은 소스를 Kotlin/Native로 컴파일합니다.
 
-native-image는 CI와 릴리스에서만 돌립니다.
+배포 빌드는 CI와 릴리스에서만 돌립니다.
 
 ### D8. 경계는 동기·동일 스레드 직접 호출, 데이터는 zero-copy
 
@@ -430,7 +432,7 @@ skiko는 `mingwX64`를 발행하지 않고 Compose도 Windows용 Kotlin/Native �
 
 > "compose-rust 규정에 창 관련 모든 수정사항은 extended에서 수정해야 한다고 규정 추가해" (2026-10-17)
 
-창, 입력, IME, 메뉴, 크롬, 리사이즈, 접근성, 그리고 창의 C/Obj-C 계층을 고치는 일은 GraalVM 경로든 Kotlin/Native 경로든, 어느 OS든 `extended`에서 고치고 이 저장소는 핀만 옮깁니다. 이 저장소에 남는 것은 렌더러가 창을 부르는 접착 코드(호출과 링크하는 심볼)뿐입니다. 임시 조치라도 이 저장소에서 먼저 고치지 않습니다. Windows와 GraalVM의 창 코드가 이 저장소의 브랜치에만 남아 포크로 가지 못한 것이 그렇게 생겼습니다(2026-10-17 열린 PR 감사).
+창, 입력, IME, 메뉴, 크롬, 리사이즈, 접근성, 그리고 창의 C/Obj-C 계층을 고치는 일은 어느 OS든 `extended`에서 고치고 이 저장소는 핀만 옮깁니다. 이 저장소에 남는 것은 렌더러가 창을 부르는 접착 코드(호출과 링크하는 심볼)뿐입니다. 임시 조치라도 이 저장소에서 먼저 고치지 않습니다. Windows와 GraalVM의 창 코드가 이 저장소의 브랜치에만 남아 포크로 가지 못한 것이 그렇게 생겼습니다(2026-10-17 열린 PR 감사).
 
 **디자인 시스템은 `compose-multiplatform-core-extended`로 갑니다. 소유자의 결정입니다(2026-10-03).**
 
@@ -461,6 +463,8 @@ skiko는 `mingwX64`를 발행하지 않고 Compose도 Windows용 Kotlin/Native �
 
 ### D21. 데스크톱 창 코드는 두 벌로 두고, 공통 로직은 한 벌로, 일치는 시험으로 지킨다 (2026-10-04)
 
+> **2027-01-02에 끝난 결정입니다.** 소유자의 지시("잘못 구현하거나 compose rust로 쓸데없이 재구현한거 다 걷어 내", 2027-01-02)로 GraalVM 경로를 걷어, 이 저장소의 창은 OS마다 한 벌입니다(#1478). 아래는 기록입니다.
+
 **소유자의 결정입니다(2026-10-04, darkpyonix 리더가 전달).**
 
 > [user] "두 벌 + 공통 로직 + 일치 테스트" (2026-10-04)
@@ -474,7 +478,7 @@ skiko는 `mingwX64`를 발행하지 않고 Compose도 Windows용 Kotlin/Native �
 - 데스크톱 창은 macOS와 Linux에서 구현이 둘입니다(Windows는 아래 예외). 경로마다 얇은 OS 층을 둡니다. GraalVM 경로는 `appkit_window.m`, `win32_window.c`, `x11_window.c`이고, Kotlin/Native 경로는 Kotlin cinterop입니다(D18의 Windows를 포함).
 - 공통 로직은 Kotlin 소스 한 벌에 둡니다(D3). 두 경로가 같은 소스를 컴파일합니다.
 - 일치 테스트: 같은 점검표와 측정을 두 경로에 CI에서 돌립니다.
-- **폐기:** 컴파일한 K/N 창 모듈을 GraalVM 이미지에 정적으로 링크하는 통합(조사 문서의 선택지 A)과 그 전제를 확인하려던 실험 E1 ~ E4는 하지 않습니다. 왜 그랬는지는 `docs/design/graalvm-reuse-kn-window.md`(PR #148)에 있습니다.
+- **폐기:** 컴파일한 K/N 창 모듈을 GraalVM 이미지에 정적으로 링크하는 통합(조사 문서의 선택지 A)과 그 전제를 확인하려던 실험 E1 ~ E4는 하지 않습니다. 왜 그랬는지는 PR #148의 조사 문서에 있습니다.
 - **E0(upcall 비용 측정)은 끝났습니다(2026-10-04).** upcall 한 번은 약 8 ~ 9 ns라 허용합니다. 핸드셰이크(스레드 사이 왕복, 약 2.75 us)는 프레임당 몇 번까지만 허용합니다. 접근성 질의는 캐시에서 답하고 경계를 넘지 않습니다. Win32와 X11의 그리기 콜백은 upcall로 둡니다.
 - **공통 로직에는 순수 C 헤더도 들어갑니다.** 두 경로가 OS 콜백 안의 계산에 함께 쓰는 헤더(`win32_resize.h`, `appkit_resize.h`)입니다. GraalVM 경로에서는 C에서 직접 부르고, K/N 경로에서는 cinterop으로 부릅니다. 같은 계산이 한 벌의 소스에서 나옵니다.
 - **Windows 예외 (소유자 결정, 2026-10-04).** Windows K/N 렌더러(#119, `feature/windows-kotlin-native`)는 GraalVM 경로가 쓰는 `renderer/desktop/c/win32_window.c`를 그대로 링크합니다(`renderer/windows/module.yaml`, `Win32Window.kt`가 심볼 이름으로 부릅니다). 그래서 Windows의 창은 두 경로가 공유하는 C 구현 하나이고, "구현이 둘"은 macOS와 Linux에만 해당합니다. K/N도 macOS처럼 자기 Kotlin 창을 가질지 물었고, 소유자가 C 한 벌 유지로 정했습니다(리더의 권고와 같습니다).
@@ -537,7 +541,6 @@ skiko는 `mingwX64`를 발행하지 않고 Compose도 Windows용 Kotlin/Native �
 - 창 코드(포크, D19)가 창 하나를 전제로 한 곳이 많다. Windows의 `win32_window.c`는 창 상태가 전부 정적 변수이고, Linux는 창마다 X 연결을 따로 연다. macOS Kotlin/Native는 창마다 객체이지만 닫기 버튼이 아무것도 부르지 않는다. 고치는 일은 포크에서 한다.
 - 렌더러의 프레임 요청(`FrameRequests.global`)과 측정 호출은 프로세스에 하나라는 전제로 짜여 있다. 창이 여럿이어도 `render_frame`이 프레임당 한 번이도록 바꿔야 한다.
 - 모바일에서는 창을 만드는 주체가 시스템인 경우(끌어 놓기로 생긴 장면이나 Activity, 프로세스가 죽은 뒤 되살아난 창)가 있어 순서가 데스크톱과 반대다. 노드 id만으로는 그 창을 맞출 수 없으므로 앱이 안정된 이름(`RestoreKey`)을 붙여야 하고, Android의 Host는 Activity가 아니라 프로세스의 수명을 가져야 한다(PR-5를 그렇게 읽는다).
-- 출시되지 않는 GraalVM 경로(D4)는 이 결정을 따르지 않는다. 둘째 창은 `WindowUnavailable`로 답한다.
 
 ### D24. 화면 미리보기는 실제 렌더러로 다시 빌드해 다시 띄우고, PNG는 창 없이 같은 장면에서 뽑는다 (2026-10-26)
 
@@ -631,7 +634,7 @@ JetBrains의 안내([ios-liquid-glass](https://kotlinlang.org/docs/multiplatform
 
 **그래서 `NSWindow.toolbarStyle`을 씁니다.** 통합 툴바를 붙이면 AppKit이 신호등을 바 중앙으로 내려 주고, 그것이 macOS 26이 같은 줄을 만드는 방법입니다. 아래 목록은 여전히 사실이며, 뜻하는 바만 달라집니다. AWT를 통해 닿을 수 있는 것이 그것뿐이지, 우리가 닿을 수 있는 것이 그것뿐인 것은 아닙니다.
 
-데스크톱 렌더러는 GraalVM native-image로 빌드하는 `jvm/app`입니다. Objective-C 상호 운용이 없으므로 Java 쪽에서 AppKit을 부를 수는 없고, AWT의 macOS 피어가 읽어 주는 클라이언트 속성이 Java에서 닿는 전부입니다. `sun.lwawt.macosx.CPlatformWindow`가 읽는 목록은 다음이 전부입니다(JDK 25에서 직접 확인).
+이 글을 쓸 때의 데스크톱 렌더러는 GraalVM native-image로 빌드하는 `jvm/app`이었습니다. Objective-C 상호 운용이 없으므로 Java 쪽에서 AppKit을 부를 수는 없고, AWT의 macOS 피어가 읽어 주는 클라이언트 속성이 Java에서 닿는 전부입니다. `sun.lwawt.macosx.CPlatformWindow`가 읽는 목록은 다음이 전부입니다(JDK 25에서 직접 확인).
 
 `apple.awt.brushMetalLook`, `apple.awt.draggableWindowBackground`, `apple.awt.documentModalSheet`, `apple.awt.fullscreenable`, `apple.awt.fullWindowContent`, `apple.awt.transparentTitleBar`, `apple.awt.windowTitleVisible`, `apple.awt.windowAccessibilityElement`.
 
@@ -693,13 +696,12 @@ HTML 경로는 그 약속 밖에 있습니다. CSS가 크기, 굵기, 글꼴을 
 | iOS 26 판정을 `UIDevice.systemVersion` 문자열 비교로 | `"26.0"`, `"26"`, 베타 표기를 우리가 숫자로 쪼개게 됩니다. `NSProcessInfo.isOperatingSystemAtLeastVersion`이 같은 비교를 이미 하고 있습니다 |
 | iOS 26 판정을 `respondsToSelector:`만으로 | 고르는 대상이 메서드가 아니라 셸 전체입니다. 시스템이 `UITabBar`에 유리를 입히는 동작은 셀렉터가 아니라서 탐침으로 물을 수 없습니다 |
 | macOS에서 AWT 클라이언트 속성으로 vibrancy 켜기 | `sun.lwawt.macosx.CPlatformWindow`가 읽는 여덟 개 속성에 재질 관련 항목이 없습니다. `brushMetalLook`, `fullWindowContent`, `transparentTitleBar` 등 창틀에 관한 것뿐입니다 (D15) |
-| macOS에서 `NSVisualEffectView`를 직접 붙이기 | 데스크톱 렌더러는 native-image로 빌드하는 JVM 코드라 Objective-C 상호 운용이 없습니다. 손으로 쓴 네이티브 글루가 되고 C3에 걸립니다 (D15) |
 
 ## 5. 알려진 비용
 
 - **프레임워크를 하나 만드는 일입니다.** 스키마, 인터프리터, 프로토콜, 이벤트 라우팅, 코드젠이 모두 필요합니다.
 - 스키마에 없는 Compose 기능은 쓸 수 없습니다. 위젯을 추가할 때마다 스키마, 인터프리터, 코드젠을 확장해야 합니다.
-- native-image 바이너리는 Skia를 포함해 수십 MB가 하한입니다. Iced(10~20MB)보다는 크지만 웹뷰나 JVM 스택보다는 작습니다.
+- 렌더러를 넣은 실행 파일은 Skia를 포함해 수십 MB가 하한입니다. Iced(10~20MB)보다는 크지만 웹뷰나 JVM 스택보다는 작습니다.
 - LazyColumn은 단순 트리 diff로 가상화를 유지할 수 없어서 전용 윈도잉 프로토콜이 필요합니다.
 - recomposition 런타임을 직접 만들고 유지합니다(D2). 슬롯 테이블, 그룹을 넣는 매크로, 상태와 effect, 그리고 그 위에 얹히는 Dioxus 층과의 표현력 짝 맞추기가 전부 이 프로젝트의 몫입니다.
 - 워크트리마다 자기 `target/`을 가지므로 체크아웃 하나가 1GB에서 2GB를 차지합니다. 열어 둔 워크트리 수가 곧 디스크 비용이고, 그것이 D16이 공유 대신 받아들인 값입니다.

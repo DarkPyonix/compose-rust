@@ -18,7 +18,7 @@ Rust에서 Compose 모양의 API(compose-rust 자신의 API, Dioxus는 그 위�
 - Rust 측 작성 API: `#[Composable]` 함수와 그 호출 매크로, 그리고 슬롯 테이블 위의 recomposition 런타임입니다(INTENT D2, SPEC FR-39). 런타임이 내보내는 Mutation을 경계 프로토콜로 인코딩합니다. `rsx!`로 쓰는 Dioxus 층은 dioxus-compose가 이 위에 얹습니다.
 - Kotlin 측 위젯 스키마 인터프리터: 프로토콜을 해석해 Compose 트리로 구성합니다.
 - 좁은 C ABI 경계와 스키마 코드젠(Rust 단일 소스 → Kotlin 타입).
-- 데스크톱 native-image(`--shared`) 빌드 파이프라인과 iOS Kotlin/Native 빌드.
+- 데스크톱과 iOS의 Kotlin/Native 빌드 파이프라인.
 - JVM 개발 셸: 개발 중 hot reload와 `@Preview`를 쓰기 위한 것입니다.
 - Android 타깃. Kotlin 호스트 + 생성된 JNI 심(SPEC PR-5).
 - Web(wasmJs) 타깃. JS 브리지 없이 wasm 모듈끼리 직결합니다(SPEC PR-6). 직결은 2026-10-03 재측정으로 확인했습니다(#54, PR #75).
@@ -45,7 +45,7 @@ SPEC과 코드가 어긋나면 SPEC이 기준입니다. SPEC이 틀렸다면 SPE
 5. 공개 표면(크레이트 API, C export, 인터프리터, `HostConnection`)을 통해 테스트합니다.
 6. §5.1의 성능 예산도 테스트입니다. 벤치마크 수치를 기록하고 할당 상한은 단언으로 검증합니다.
 
-자동화할 수 없는 것은 SPEC에 수동 검증임을 명시합니다. IME(§6)와 접근성(§7)이 여기에 해당하며, 네이티브 이미지 빌드에서 사람이 직접 확인합니다.
+자동화할 수 없는 것은 SPEC에 수동 검증임을 명시합니다. IME(§6)와 접근성(§7)이 여기에 해당하며, 배포 빌드에서 사람이 직접 확인합니다.
 
 ## 마일스톤
 
