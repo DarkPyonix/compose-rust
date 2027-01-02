@@ -43,7 +43,7 @@ static SET_ASIDE_FIRST: &[u8] = b"\x00\x01\x00\x00fr48-4 set aside before it was
 fn font_at(font: StaticBytes, known: &[&'static [u8]]) -> Vec<u8> {
     known
         .iter()
-        .find(|bytes| StaticBytes::new(**bytes) == font)
+        .find(|bytes| StaticBytes::new(bytes) == font)
         .expect("the address is one of this file's fonts")
         .to_vec()
 }
