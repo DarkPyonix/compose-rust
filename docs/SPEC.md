@@ -29,7 +29,7 @@
 └───────────────────┬─────────────────────────┘
                     │  동기 직접 호출 (UI 스레드) + 배치 버퍼
 ┌───────────────────┴──── Renderer (Kotlin) ───┐
-│ 코드젠 심 (@CEntryPoint / @CName / JNI / wasm) │
+│ 코드젠 심 (@CName / JNI / wasm)                │
 │ 프로토콜 디코더 → Node 테이블 (snapshot state)  │
 │ 스키마 인터프리터 @Composable RenderNode       │
 │ 렌더러 소유 창 + Compose 장면 (AWT 없음)       │
@@ -69,7 +69,7 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
 - TextField의 편집 값과 조합 상태는 Renderer가 소유합니다.
 - Renderer는 변경을 알림 이벤트(`TextChanged`, 디바운스 적용)와 확정 이벤트(`TextSubmitted`, `FocusLost`)로 보냅니다.
 - Host가 값을 바꿀 때는 명시적 명령 `SetText(node_id, text, selection)`을 씁니다. Renderer는 IME 조합이 진행 중이면 조합이 끝날 때까지 적용을 미룹니다.
-- 수용 기준: §6 IME 체크리스트를 통과합니다. **핵심 5개 항목은 2026-09-21 native-image 빌드에서 확인했습니다.** 나머지 4개(멀티라인 Enter 처리, 한글 혼합 붙여넣기, 일본어/중국어 후보창 위치, TextChanged 중 조합 유지)는 미확인이므로 `Done`이 아닙니다.
+- 수용 기준: §6 IME 체크리스트를 통과합니다. **핵심 5개 항목은 2026-09-21에 AWT를 쓰던 이전 렌더러에서 확인했고, 배포되는 렌더러에서 다시 확인해야 합니다(§6).** 나머지 4개(멀티라인 Enter 처리, 한글 혼합 붙여넣기, 일본어/중국어 후보창 위치, TextChanged 중 조합 유지)는 미확인이므로 `Done`이 아닙니다.
 - 읽기 전용(`read_only`, `PropertyKind::ReadOnly = 215`, Bool) `[leader, provisional, 2026-11-20]`: `read_only(true)`인 `TextField`는 포커스, 캐럿 이동, 텍스트 선택과 복사를 유지하되 타이핑·삭제·붙여넣기 등 편집을 적용하지 않으며, 접근성 트리에 읽기 전용으로 노출됩니다. 수용 기준: `read_only(true)`인 필드에서 타이핑해도 값이 바뀌지 않고 `TextChanged`가 발생하지 않으며, 캐럿·선택·복사와 읽기 전용 접근성 상태가 동작합니다(Rust + 데스크톱 렌더러 테스트).
 - 작성 API에서의 `SetText` `[leader, 2026-11-25, 이슈 #1075]`: 조합(composition) 코드는 노드 id를 보지 못하므로 `FocusHandle`과 같은 모양의 `TextFieldHandle`(`use_text_field_handle()`, `TextField`의 `text_handle`)로 필드에 묶고, `set_text`로 값을 바꿉니다. 필드는 여전히 비제어이고(D5), 나중에 바뀐 `text` 인자는 살아 있는 필드를 바꾸지 않습니다. 수용 기준: 화면에 있는 필드에 대해 `set_text`를 부르면 다음 배치에 그 노드의 `SetText`가 1건 실리고 새 노드는 만들어지지 않습니다. 빈 문자열도 값으로 보냅니다. 배치 전에 여러 번 부르면 마지막 값 하나만 보냅니다. 화면에 없는 핸들은 아무것도 보내지 않습니다(Rust 테스트 `fr5_text_field_handle_*`).
 
@@ -1055,7 +1055,7 @@ M0의 위젯 9개는 데모를 굴리는 데 필요했던 만큼이지 설계된
 6. 쌓기에서 `SelectedIndex = 1`이면 본문이 보이고, 시스템 뒤로 가기나 뒤로 버튼으로 돌아오면 옆 칸이 보이며 `OnDismiss`로 `Clicked`가 정확히 한 번 갑니다.
 7. 창을 좁혀 옆 칸이 줄어드는 동안 이벤트가 가지 않고, 다시 넓히면 사용자가 정한 폭으로 돌아옵니다.
 8. 키보드만으로 경계선에 포커스를 옮기고 화살표로 폭을 바꿀 수 있으며, 키를 뗄 때 `ValueChanged`가 한 번 갑니다. Home과 End가 `Min`과 `Max`로 보냅니다.
-9. 화면 낭독기가 경계선을 이름과 현재 폭을 가진 조절 요소로 읽습니다(VoiceOver, 내레이터, Orca). 이 항목은 수동 확인이며 §7과 같은 방식으로 native-image 빌드에서 기록합니다.
+9. 화면 낭독기가 경계선을 이름과 현재 폭을 가진 조절 요소로 읽습니다(VoiceOver, 내레이터, Orca). 이 항목은 수동 확인이며 §7과 같은 방식으로 배포 빌드에서 기록합니다.
 10. 일곱 디자인 시스템에서 렌더링되고 `DesignShowcase`에 나옵니다. 경계선의 생김새가 최소 두 시스템에서 다르고(머리카락 선과 손잡이), 최소 한 시스템이 `Medium`에서 다른 표현을 답합니다.
 11. 자식이 둘이 아닌 분할 창은 `ProtocolError`를 보내고 프로세스가 죽지 않습니다.
 12. `Collapsible`이 PR-4 프로토콜 벡터에 들어가 Rust와 Kotlin 양쪽에서 같은 바이트로 왕복합니다.
@@ -1343,7 +1343,7 @@ androidx Compose이고 거기에는 skottie가 없습니다. 플랫폼 셋은 �
 처음 이 항목을 적을 때 skottie 아카이브 8.6MB(`libskottie.a` 4.7MB + `libsksg.a` 3.9MB,
 2026-09-23 실측)를 비용으로 적었는데, **그것은 틀린 계산이었습니다.** 순수 Kotlin 라이브러리를
 쓰면 그 아카이브는 필요하지 않습니다. 실제 비용은 그 라이브러리의 Kotlin 코드가 이미지에서
-차지하는 크기이고, native-image의 도달 분석이 적용되므로 훨씬 작습니다. 다만 **아직 재지
+차지하는 크기이고, 링커가 닿지 않는 코드를 버리므로 훨씬 작습니다. 다만 **아직 재지
 않았습니다.**
 
 렌더러는 애플리케이션마다 빌드되는 것이 아니라 미리 만들어 배포하는 아티팩트 하나이므로,
@@ -1413,7 +1413,7 @@ iOS 메모의 뒤로·실행 취소·공유·더 보기·완료, Gemini의 새 �
 | AVIF, 동봉 해독기 | libavif + dav1d(Linux 전부, AV1 확장이 없는 Windows, macOS 12 이하) | libavif + dav1d(iOS 15 이하) | 필요 없다(아래) | libavif의 Android 배포물(API 26-30) |
 
 - **AVIF는 OS 해독기를 먼저 쓰고, 없거나 실패하면 동봉 해독기를 쓴다.** OS 해독기는 바이너리에 비용이 없고 하드웨어 해독을 쓸 수 있다. 동봉 해독기는 OS가 읽지 못하는 곳에서도 같은 그림을 보장한다.
-- **동봉 해독기는 렌더러 자신의 네이티브 링크에 산다. Compose와 skiko 포크는 바꾸지 않는다.** Skia에 libavif를 켜는 길(skia-pack을 포크에서 빌드)은 Android에 닿지 않고(Android는 skiko를 쓰지 않는다) Skia 전체의 빌드를 포크가 떠안게 한다. 대신 Kotlin/Native 렌더러(macOS, Linux, Windows, iOS)는 고정한 버전의 libavif와 dav1d를 정적 라이브러리로 빌드해 `libcompose_rust_renderer.a`(Windows는 `dxc-windows-native.lib`)에 함께 넣고, 렌더러의 C 조각 `c/dxc_avif.c`를 함께 넣는다. 렌더러는 이 해독기를 이름으로 부르지 않는다. 렌더러는 해독기 자리(slot)를 정의하고, `dxc_avif.c`는 프로그램이 시작될 때 생성자(Windows는 `.CRT$XCU`)로 자기 함수를 그 자리에 넣는다. 아카이브의 멤버는 누가 이름을 불러야 링크되므로, 렌더러의 진입점이 앵커 심볼 `dxc_avif_anchor`를 불러 렌더러를 링크하는 모든 앱에 해독기가 들어가게 한다. Windows의 WIC 해독기(`dxc_wic_avif.c`)도 같은 방식으로 OS 해독기 자리에 들어간다. libavif와 dav1d의 소스는 태그와 tarball의 sha256으로 고정하고, 값이 다르면 빌드가 멈춘다. GraalVM native-image 렌더러(macOS, Linux, Windows)도 같은 해독기를 링크한다. 거기서는 `c/dxc_avif_graal.c`가 자리를 정의하고 `@CFunction`으로 부를 수 있는 함수로 감싼다. 창 코드가 아니므로 D19에 걸리지 않고, 경계 shim이 아니므로 FR-7에 걸리지 않는다. Android는 libavif 프로젝트가 내는 Android 배포물을 Maven 좌표로 받는다(PR-5와 같은 방식). 손으로 쓴 JNI는 없다.
+- **동봉 해독기는 렌더러 자신의 네이티브 링크에 산다. Compose와 skiko 포크는 바꾸지 않는다.** Skia에 libavif를 켜는 길(skia-pack을 포크에서 빌드)은 Android에 닿지 않고(Android는 skiko를 쓰지 않는다) Skia 전체의 빌드를 포크가 떠안게 한다. 대신 Kotlin/Native 렌더러(macOS, Linux, Windows, iOS)는 고정한 버전의 libavif와 dav1d를 정적 라이브러리로 빌드해 `libcompose_rust_renderer.a`(Windows는 `dxc-windows-native.lib`)에 함께 넣고, 렌더러의 C 조각 `c/dxc_avif.c`를 함께 넣는다. 렌더러는 이 해독기를 이름으로 부르지 않는다. 렌더러는 해독기 자리(slot)를 정의하고, `dxc_avif.c`는 프로그램이 시작될 때 생성자(Windows는 `.CRT$XCU`)로 자기 함수를 그 자리에 넣는다. 아카이브의 멤버는 누가 이름을 불러야 링크되므로, 렌더러의 진입점이 앵커 심볼 `dxc_avif_anchor`를 불러 렌더러를 링크하는 모든 앱에 해독기가 들어가게 한다. Windows의 WIC 해독기(`dxc_wic_avif.c`)도 같은 방식으로 OS 해독기 자리에 들어간다. libavif와 dav1d의 소스는 태그와 tarball의 sha256으로 고정하고, 값이 다르면 빌드가 멈춘다. 창 코드가 아니므로 D19에 걸리지 않고, 경계 shim이 아니므로 FR-7에 걸리지 않는다. Android는 libavif 프로젝트가 내는 Android 배포물을 Maven 좌표로 받는다(PR-5와 같은 방식). 손으로 쓴 JNI는 없다.
 - **JVM 개발 셸에는 AVIF 해독기가 없다.** C를 링크하지 않기 때문이다. 거기서 AVIF 자산은 빈 그림으로 그려지지 않고, 등록 실패(`ProtocolError`, 읽을 수 없는 자산)와 "JVM 개발 셸에는 해독기가 없고 네이티브 렌더러 빌드만 libavif와 dav1d를 싣는다"는 이유 문구로 온다. 개발 셸은 배포 대상이 아니므로 "모든 대상에서 읽는다"는 규칙의 예외가 아니다.
 - **웹에는 동봉하지 않는다.** Kotlin/Wasm 렌더러가 도는 브라우저(WasmGC 필요: Chrome 119, Firefox 120, Safari 18.2 이상)는 Edge 119-120을 빼면 모두 AVIF를 읽고, 그 두 판은 이미 지원이 끝났다.
 - **비용(배포된 아티팩트에서 잰 값, 2026-12-04).** dav1d 1.5: Homebrew arm64 공유 라이브러리 830,176바이트, Debian trixie amd64 `libdav1d7` 1.5.1 패키지 545.5kB(압축). libavif: Debian trixie amd64 `libavif16` 1.2.1 패키지 130.0kB(압축). 렌더러 하나는 대략 1MB 늘어날 것으로 본다. 정적 링크와 8비트 전용 dav1d 구성에서 실제로 늘어나는 크기와 Android 배포물의 ABI별 크기는 **아직 재지 않았고**, 구현 PR에서 대상마다 재어 여기에 적는다.
@@ -1802,12 +1802,12 @@ Window::new().with_title_bar(TitleBar::Normal)
 3. `Chrome::System`으로 연 창은 두 모드에서 같습니다.
 4. 아무것도 말하지 않은 애플리케이션은 `Normal`을 얻습니다.
 
-**macOS의 반경은 표에서, 버튼 자리는 시스템에서 얻습니다.** 디자인 시스템의 상수(`ComponentRules`의 창 모서리 반경, 창 버튼 인셋)로 두지 않습니다. macOS는 툴바가 없는 보통 타이틀바와 툴바가 있는(통합) 타이틀바에 서로 다른 모서리 반경과 버튼 자리를 주고, 그 값은 OS 버전마다 바뀝니다. 상수 하나는 한 버전의 한 스타일만 맞습니다. 그런데 시스템은 창의 모서리 반경을 공개 API로 알려 주지 않습니다. 비공개 키(`_cornerRadius` 같은 것)로 읽으면 Mac App Store 심사가 거절하고, OS가 바뀌면 예고 없이 깨집니다. 그래서 반경은 타이틀바 스타일(단순, 툴바)과 macOS 주 버전을 키로 하는 표에서 얻습니다(macOS 26: 단순 16.75, 툴바 26.75). 표에 없는 새 버전은 알려진 마지막 행을 씁니다. 표의 행 가운데 macOS 14, 15, 26은 CI 러너에서 실제 화면의 모서리로 측정한 값입니다. macOS 11부터 13까지는 측정하지 않았습니다. 그 버전을 주는 러너가 없어서 14와 15의 값을 그대로 씁니다. 새 macOS가 값을 바꾸면 CI가 실제 화면에 그려진 모서리와 표를 비교해 잡습니다. 버튼 인셋은 공개 API(`standardWindowButton`의 프레임)로 그 창에서 읽습니다. macOS에서 `Simple`은 툴바 없는 타이틀바 스타일로, `Normal`은 툴바(통합) 타이틀바 스타일로 창을 엽니다. 이 선택과 표는 GraalVM 경로(`appkit_window.m`)와 Kotlin/Native 경로(`MacosWindow.kt`)가 함께 쓰는 공통 macOS 크롬 규칙(`MacosWindowChrome`)에 있습니다. 소유자의 결정입니다(2026-10-05, 표로 바꾸기는 같은 날 추가 결정).
+**macOS의 반경은 표에서, 버튼 자리는 시스템에서 얻습니다.** 디자인 시스템의 상수(`ComponentRules`의 창 모서리 반경, 창 버튼 인셋)로 두지 않습니다. macOS는 툴바가 없는 보통 타이틀바와 툴바가 있는(통합) 타이틀바에 서로 다른 모서리 반경과 버튼 자리를 주고, 그 값은 OS 버전마다 바뀝니다. 상수 하나는 한 버전의 한 스타일만 맞습니다. 그런데 시스템은 창의 모서리 반경을 공개 API로 알려 주지 않습니다. 비공개 키(`_cornerRadius` 같은 것)로 읽으면 Mac App Store 심사가 거절하고, OS가 바뀌면 예고 없이 깨집니다. 그래서 반경은 타이틀바 스타일(단순, 툴바)과 macOS 주 버전을 키로 하는 표에서 얻습니다(macOS 26: 단순 16.75, 툴바 26.75). 표에 없는 새 버전은 알려진 마지막 행을 씁니다. 표의 행 가운데 macOS 14, 15, 26은 CI 러너에서 실제 화면의 모서리로 측정한 값입니다. macOS 11부터 13까지는 측정하지 않았습니다. 그 버전을 주는 러너가 없어서 14와 15의 값을 그대로 씁니다. 새 macOS가 값을 바꾸면 CI가 실제 화면에 그려진 모서리와 표를 비교해 잡습니다. 버튼 인셋은 공개 API(`standardWindowButton`의 프레임)로 그 창에서 읽습니다. macOS에서 `Simple`은 툴바 없는 타이틀바 스타일로, `Normal`은 툴바(통합) 타이틀바 스타일로 창을 엽니다. 이 선택과 표는 창(`MacosWindow.kt`)이 쓰는 macOS 크롬 규칙(`MacosWindowChrome`)에 있습니다. 소유자의 결정입니다(2026-10-05, 표로 바꾸기는 같은 날 추가 결정).
 
 5. macOS 창의 모서리 반경은 시스템이 그리는 모서리와 같고, 타이틀바 스타일(단순, 툴바)과 macOS 버전을 키로 하는 표에서 얻습니다(macOS 26: 16.75, 26.75). 창 코드 어디에도 비공개 API(`_cornerRadius` 같은 비공개 셀렉터나 KVC 키)가 없습니다. Mac App Store 심사가 그것을 거절하고 OS 업데이트가 그것을 깨기 때문입니다. CI가 표의 값을 실제 화면의 창 모서리와 비교하고, 새 macOS가 값을 바꾸면 실패합니다. 창 버튼 인셋은 그 창의 공개 API가 보고한 값입니다. `ComponentRules`에 창 모서리 반경과 창 버튼 인셋 값이 없습니다.
 6. 공통 macOS 크롬 규칙으로 툴바 없는 보통 타이틀바(`Simple`, 작은 시스템 반경)와 툴바(통합) 타이틀바(`Normal`, 큰 시스템 반경)를 모두 고를 수 있습니다.
 7. 콘텐츠의 위쪽 시작점과 캡션 인셋이 고른 스타일을 따릅니다. 두 스타일에서 바의 내용은 각자의 창 버튼과 같은 줄에 놓입니다(19.2).
-8. 스타일마다 GraalVM 경로와 Kotlin/Native 경로가 같은 기하(모서리 반경, 버튼 자리, 콘텐츠 위쪽, 캡션 인셋)를 냅니다. 두 스타일 각각에 대해 테스트(JVM 단위 테스트, 실제 `NSWindow`를 여는 테스트, 셸 검사)가 이것을 확인합니다.
+8. macOS 창이 스타일마다 정한 기하(모서리 반경, 버튼 자리, 콘텐츠 위쪽, 캡션 인셋)를 냅니다. 두 스타일 각각에 대해 테스트(JVM 단위 테스트, 실제 `NSWindow`를 여는 테스트, 셸 검사)가 이것을 확인합니다.
 
 #### 19.9 창 맨 위까지 쓰기 (`Agreed`)
 
@@ -1831,8 +1831,8 @@ Window::new().chrome(Chrome::FullSize)
 3. 창을 최대화하거나 타이틀바 모드를 바꾸면 새 값이 Host에 도착합니다.
 4. 맨 위 띠의 빈 곳을 끌면 창이 움직이고, 버튼 위에서는 움직이지 않습니다. `WindowDrag(false)`를 단 노드 위에서는 움직이지 않고, `WindowDrag(true)`를 단 노드 위에서는 그 띠 밖이어도 움직입니다.
 5. `FullSize`를 고르지 않은 앱은 지금과 같습니다.
-6. macOS 전체 화면에서는 툴바 띠가 없고 `WindowSafeArea`의 `top`이 0이며, 전체 화면을 나오면 둘 다 돌아옵니다. Kotlin/Native와 GraalVM 창 모두 그렇습니다 `[leader, 2026-12-04, 이슈 #1170]`(fr19_macos_full_screen_drops_the_toolbar_band).
-7. macOS에서 36을 준 창은 신호등의 가운데가 18, `top`이 36입니다. 크기를 바꾸거나 전체 화면을 나온 뒤에도 같습니다. 주지 않으면 지금과 같습니다. Kotlin/Native와 GraalVM 창 모두 그렇습니다(fr19_macos_the_window_buttons_centre_in_the_bar_height).
+6. macOS 전체 화면에서는 툴바 띠가 없고 `WindowSafeArea`의 `top`이 0이며, 전체 화면을 나오면 둘 다 돌아옵니다 `[leader, 2026-12-04, 이슈 #1170]`(fr19_macos_full_screen_drops_the_toolbar_band).
+7. macOS에서 36을 준 창은 신호등의 가운데가 18, `top`이 36입니다. 크기를 바꾸거나 전체 화면을 나온 뒤에도 같습니다. 주지 않으면 지금과 같습니다(fr19_macos_the_window_buttons_centre_in_the_bar_height).
 
 #### 19.5 창 버튼의 모양은 운영체제가 정합니다
 
@@ -1858,7 +1858,6 @@ Window::new().chrome(Chrome::FullSize)
 #### 19.6 Windows 캡션 구현 기록
 
 - **2026-09-24: 프레임을 유지한 채 캡션을 되찾는 방식이 들어왔습니다.** 그 전까지 Windows는 시스템 타이틀바를 그대로 쓰고 있었고, 코드에는 "이렇게 하는 것이 옳지만 확인할 수 없는 플랫폼의 네이티브 작업이라 미룬다"는 주석이 붙어 있었습니다. 미룬 판단을 코드와 문서에 적어 둔 것이 잘못이었습니다.
-- 네이티브 진입점이 창 절차를 바꿔 끼웁니다. 창은 AWT가 자기 스레드에서 나중에 만들므로, Kotlin과 이 파일 사이에 손으로 쓴 다리를 놓지 않기 위해 진입점이 스레드 하나를 띄워 `SunAwtFrame` 클래스의 우리 창이 나타나기를 기다린 뒤 한 번 바꿔 끼웁니다. 실패하면 평범한 시스템 타이틀바가 남습니다. 더 나쁜 모습이고 동작하는 창이므로 시작을 거부할 일이 아닙니다.
 - 캡션 띠의 버튼 자리는 클라이언트 영역으로 남기고 나머지는 `HTCAPTION`을 돌려줍니다. 그래서 끌기, 두 번 눌러 최대화, 오른쪽 눌러 시스템 메뉴가 전부 시스템 것으로 돌아옵니다.
 - **Snap Layouts의 최대화 버튼 호버 플라이아웃은 아직 없습니다.** 그것은 `HTMAXBUTTON`을 최대화 버튼의 사각형에서만 돌려줘야 하는데, 그 사각형은 디자인 시스템이 정하고 Kotlin이 압니다. 네이티브가 그것을 알려면 Kotlin에서 네이티브로 값을 보내는 경로가 필요하고 지금은 없습니다. 끌어서 스냅하는 것과 키보드 스냅은 프레임이 그대로이므로 동작합니다.
   - [leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md) 최대화 버튼의 사각형은 이제 디자인 시스템이 아니라 Windows가 정합니다(19.5). 포크의 `win32_caption.h`가 오른쪽 끝에서 두 번째 46dip에서 `HTMAXBUTTON`을 돌려주고, Renderer는 어느 디자인 시스템에서나 최대화 버튼을 그 자리에 그리므로, Kotlin에서 네이티브로 사각형을 보내는 경로가 필요하지 않습니다. Renderer가 네이티브에 알려 주는 것은 캡션 띠의 높이뿐입니다.
@@ -1867,22 +1866,22 @@ Window::new().chrome(Chrome::FullSize)
 
 INTENT D19가 Compose 자체를 고치는 일을 `thisisthepy/compose-multiplatform-core-extended`(브랜치 `extended`)로 옮겼고, 데스크톱 창은 그 일에 속합니다. Rust와 무관하고, Python에서 Compose를 쓰는 다른 프로젝트도 같은 창을 필요로 합니다. **아래 창 코드의 주인은 포크이고, 이 저장소에서 포크로 옮기는 중입니다.**
 
-- Windows 캡션 되찾기(19.1, 19.6)와 캡션의 색 (`renderer_entry.c`, `WindowChrome.kt`)
+- Windows 캡션 되찾기(19.1, 19.6)와 캡션의 색
 - Windows DPI 인식 선언
 - 크기를 바꾸는 동안 그리기, 끄는 도중에도 내용이 창 크기를 따라 그려지는 것 (`WindowResize.kt`, `ResizeSync.kt`, `WindowFrames.kt`, `win32_resize.h`, NFR-9)
 - 창 아이콘(19.3, `WindowIcon.kt`)
-- 툴킷 없는 창: AWT 없이 렌더러가 여는 Win32, X11, AppKit 창(`win32_window.c`, `x11_window.c`, `appkit_window.m`, NFR-14)
+- 툴킷 없는 창: AWT 없이 렌더러가 여는 Win32, X11, AppKit 창(NFR-14)
 - Kotlin/Native 데스크톱 창: 렌더러의 `macos/`, `linux/` 모듈과 D18의 `windows/` 모듈의 창 부분
-- 이슈 #26이 함께 꼽는 것: GraalVM native-image에서 AWT를 걷어내는 경로, macOS 창 재질(FR-29)
+- 이슈 #26이 함께 꼽는 것: macOS 창 재질(FR-29)
 
-지금 이 코드는 포크의 `extended/window/` 모듈(`common`, `windows-shared`, `native/macos`, `native/linux`, `graalvm`)로 옮겨졌고, 이 저장소의 중복 사본은 지워졌습니다(`ffa9cd60`). 이 저장소에는 포크가 내놓는 창을 부르는 연결 코드만 남고, 창에 관한 변경은 포크의 커밋으로 들어갑니다.
+지금 이 코드는 포크의 `extended/window/` 모듈(`common`, `windows-shared`, `native/macos`, `native/linux`)로 옮겨졌고, 이 저장소의 중복 사본은 지워졌습니다(`ffa9cd60`). 이 저장소에는 포크가 내놓는 창을 부르는 연결 코드만 남고, 창에 관한 변경은 포크의 커밋으로 들어갑니다.
 
 수용 기준 (이슈 #26):
 
 1. 지금 이 저장소가 창에 대해 돌리는 검사(19.4, 19.7의 수용 기준, 그리고 `scripts/tests/`의 창 검사: 캡션 기하, Win32와 X11 창 배치, 크기 조절 중 그리기)가 포크의 샘플(`compose-multiplatform-extended`의 hello 앱)에 대해 같은 결과로 통과합니다. 캡션의 색과 크기 조절 중 그리기가 그 샘플에 지금 없는 것이 이 이전이 끝나지 않았다는 표시입니다.
 2. 그 확인을 화면 배율 100%와 200%에서 각각 하고, 각 배율의 스크린숏을 기록합니다.
 3. 옮긴 뒤 compose-rust의 샘플이 포크의 창으로 같은 검사를 통과하고, 이 저장소의 창 사본이 지워집니다.
-4. **크기를 바꾸는 동안 화면에 나오는 프레임은 모두 그 순간의 창 크기로 Skia가 그린 프레임입니다.** 측정 기준은 "현재 창 크기와 다른 크기로 그려진 프레임의 비율 = 0"입니다. 배경색으로 빈 곳을 가리는 것, 이전 프레임을 늘리는 것, 이전 프레임을 그대로 보여 주는 것은 모두 실패입니다. 이 기준은 macOS, Linux, Windows의 Kotlin/Native 경로와 GraalVM 경로 모두에 같게 적용되고, 일치 시험(`parity/`)의 리사이즈 항목도 이 비율로 판정합니다. Windows에서는 끌어서 크기를 바꾸는 동안 창이 그 크기로 Skia 래스터 그리기를 DIB에 마치고 `BitBlt`으로 창의 리디렉션 표면에 옮긴 뒤에 크기 변경 메시지(`WM_SIZE`)를 돌려줍니다. 끌기가 끝나면(`WM_EXITSIZEMOVE`) 다시 GPU 스왑체인으로 그립니다.
+4. **크기를 바꾸는 동안 화면에 나오는 프레임은 모두 그 순간의 창 크기로 Skia가 그린 프레임입니다.** 측정 기준은 "현재 창 크기와 다른 크기로 그려진 프레임의 비율 = 0"입니다. 배경색으로 빈 곳을 가리는 것, 이전 프레임을 늘리는 것, 이전 프레임을 그대로 보여 주는 것은 모두 실패입니다. 이 기준은 macOS, Linux, Windows 모두에 같게 적용되고, 일치 시험(`parity/`)의 리사이즈 항목도 이 비율로 판정합니다. Windows에서는 끌어서 크기를 바꾸는 동안 창이 그 크기로 Skia 래스터 그리기를 DIB에 마치고 `BitBlt`으로 창의 리디렉션 표면에 옮긴 뒤에 크기 변경 메시지(`WM_SIZE`)를 돌려줍니다. 끌기가 끝나면(`WM_EXITSIZEMOVE`) 다시 GPU 스왑체인으로 그립니다.
 
 ### FR-20 반응형 레이아웃 기반 (창 크기 클래스) (`Done`)
 
@@ -2350,14 +2349,12 @@ tag 12, 44바이트: handler_id: u64, text: (offset, len), action: (offset, len)
 >
 > (소유자, 2026-10-05)
 
-**2026-10-03(INTENT D17, NFR-15): 번들이 담는 것은 실행 파일 하나입니다.** 렌더러와 Skia와 ICU 데이터가 실행 파일 안에 있으므로, 아래 문단의 라이브러리 배치는 GraalVM native-image 경로의 기록이고 1.0.0의 번들에는 해당하지 않습니다.
-
-렌더러 라이브러리와 동반 파일은 각 번들 안에 그대로 들어갑니다. macOS는 렌더러의 `lib` 디렉터리 전체를 `Contents/Frameworks/lib`에 두며 실행 파일의 참조를 상대 경로로 바꿉니다. Windows는 DLL을 실행 파일 옆에 두고 렌더러의 `lib` 디렉터리를 보존합니다. Linux는 실행 파일 옆 `lib` 디렉터리를 두고 `DT_NEEDED`와 rpath를 상대 경로로 바꿉니다. 라이브러리 파일 자체를 압축하지 않습니다.
+**2026-10-03(INTENT D17, NFR-15): 번들이 담는 것은 실행 파일 하나입니다.** 렌더러와 Skia와 ICU 데이터가 실행 파일 안에 있으므로 번들에 따로 넣을 렌더러 파일이 없습니다.
 
 수용 기준:
 
 1. 네 데스크톱 릴리스 행은 각 샘플에 해당 플랫폼 형식의 아티팩트를 만들고 체크섬을 기록합니다.
-2. 각 번들의 실행 파일은 빌드 머신의 렌더러 절대 경로를 참조하지 않으며, 번들 안에 렌더러와 동반 파일이 있습니다.
+2. 각 번들의 실행 파일은 빌드 머신의 렌더러 절대 경로를 참조하지 않으며, 그 실행 파일 안에 렌더러가 있습니다.
 3. 번들의 이름, 식별자, 설명은 샘플 설정과 일치하고 아이콘이 포함됩니다. 잘못된 입력은 어떤 파일도 쓰기 전에 거부하고, 빠진 스토어 사실(`[linux.store] license`, `homepage`, `[bundle] identifier`, `--exec`, `--version` 등)은 설정해야 할 키 이름을 알려 줍니다(fr22_6_3_bad_values_are_refused_before_any_file_is_written, fr22_6_3_missing_store_facts_name_the_key_to_set). Velopack이 만드는 직접 배포 패키지에서는 vpk가 쓰는 자리가 있습니다. Linux `.AppImage`의 desktop 항목 `Comment`는 vpk가 제목과 버전으로 쓰므로, 그 형식에서는 이름(`Name`)과 아이콘(`Icon`)을 확인하고 설명은 같은 샘플의 `.deb`, `.rpm`, Flatpak의 메타데이터로 확인합니다. `Setup.exe`와 `.msi`는 내용물 대신 형식(Windows 실행 파일, Windows Installer 데이터베이스)을 확인하고, 그 안에 들어가는 앱은 전체 `.nupkg`의 `.nuspec`(id, 제목, 버전, 주 실행 파일, 채널)과 `lib/app/`의 실행 파일로 확인합니다. 샘플마다 Velopack 채널은 `<sample>-<target>`이어서, 한 릴리스에 모든 샘플과 대상의 갱신 피드(`releases.<sample>-<target>.json`)가 겹치지 않고 함께 놓입니다. 스토어 `.pkg`의 앱에는 Velopack 갱신기가 없습니다(스토어가 갱신합니다).
 4. MSIX는 서명되지 않은 패키지로 생성됩니다. 설치에는 개발자 모드 또는 신뢰된 인증서로 다시 서명하는 절차가 필요함을 릴리스에 알립니다. 실제 설치 확인은 Windows 환경에서 수동으로 합니다.
 5. 위 표의 형식마다 아티팩트를 만들고 체크섬을 기록합니다. 형식이 `.dmg`, `.pkg`, `.deb`, `.rpm`, `Setup.exe`, `.msi`, Flatpak 중 무엇이든 번들은 애플리케이션의 프로그램과 아이콘, 메타데이터만 담습니다. 샘플은 프로그램이 하나입니다. 프로그램이 여럿인 애플리케이션은 한 폴더에 모아 `packager-linux`에 넘깁니다(`--payload`). `.deb`와 `.rpm`은 그 폴더 바로 아래의 프로그램을 모두 `/usr/bin`에 설치합니다. 설치하지 않을 것(폴더, 실행 권한이 없는 파일, 공유 라이브러리)이 있으면 그 이름을 알리고, 어떤 파일도 쓰기 전에 거부합니다. 애플리케이션이 시작하는 프로그램이 패키지에서 조용히 빠지지 않게 하기 위해서입니다. [leader 승인] (darkpyonix leader, 2026-12-27, #1320) (fr22_6_5_deb_and_rpm_install_every_program_of_the_payload, fr22_6_5_deb_and_rpm_refuse_what_they_would_leave_out). CI가 아티팩트의 존재와 내용물 목록, 체크섬 기록을 검사합니다.
@@ -2395,11 +2392,11 @@ tag 12, 44바이트: handler_id: u64, text: (offset, len), action: (offset, len)
 | 플랫폼 | 릴리스를 만든 방법 | `dx`로 했을 때 | 상태 |
 |---|---|---|---|
 | Android | 우리 Amper 모듈에 cdylib을 넣어 빌드 | `dx build --platform android`로 APK가 나오고 에뮬레이터에서 같은 화면을 그림 | 2026-09-23 고침 |
-| 데스크톱 | `cargo build` 뒤 `scripts/bundle-renderer.sh`로 렌더러를 옆에 넣고 install name 수정 | `.app`이 나오고 이 기계에서는 뜨지만, 렌더러 dylib을 빌드 트리의 절대 경로로 참조함 | 만들어지기는 하나 남에게 줄 수 없음 |
+| 데스크톱 | `cargo build` 뒤 렌더러 라이브러리를 옆에 넣고 이름을 수정 | `.app`이 나오고 이 기계에서는 뜨지만, 렌더러 라이브러리를 빌드 트리의 절대 경로로 참조함 | 2026-10-04 고침. 렌더러가 실행 파일 안에 들어감(§5.7) |
 | iOS | `build-sample-ios.sh`가 `xcrun clang`으로 직접 링크하고 Info.plist를 직접 씀 | `dx build --platform ios` 링크 실패. `compose_rust_renderer_run`과 `..._request_frame`이 undefined | 사용자 경로 없음 |
 | 웹 | 우리 Amper 빌드와 `build-sample-pages.sh` | `dx build --platform web`이 **성공을 보고하고** 뜨지 않는 페이지를 냄. Rust 모듈이 `compose_rust_renderer`를 import하는데 그것을 주는 모듈이 산출물에 없음 | 사용자 경로 없음, 게다가 조용히 실패 |
 
-세 가지가 남습니다. 데스크톱은 번들이 자기 완결적이어야 합니다(`bundle-renderer.sh`가 하는 일이 크레이트 쪽으로 들어가야 하고, 저장소 스크립트로 남아 있으면 크레이트만 쓰는 사람에게는 없는 것입니다). iOS는 `dx`가 만드는 바이너리에 렌더러 아카이브가 링크되어야 합니다. 웹은 `dx`의 산출물에 Kotlin/Wasm 모듈과 그 둘을 싣는 페이지가 없습니다.
+두 가지가 남습니다. iOS는 `dx`가 만드는 바이너리에 렌더러 아카이브가 링크되어야 합니다. 웹은 `dx`의 산출물에 Kotlin/Wasm 모듈과 그 둘을 싣는 페이지가 없습니다.
 
 이를 위해 샘플은 라이브러리가 되고 데스크톱 바이너리는 그 한 줄이 됐습니다. Android의 Activity와 브라우저 페이지는 프로세스와 프레임 루프를 자기가 소유하므로 우리 `main`을 부를 자리가 없고, iOS는 렌더러가 정적 아카이브라 애플리케이션 자체가 라이브러리입니다.
 
@@ -2779,7 +2776,7 @@ FR-20은 창의 크기를 답합니다. 이것은 특정 노드의 크기를 답
 
 ### FR-30 플랫폼 고유 동작 표면과 제목 배치 (`Agreed`, 진행 중, 이슈 #57, #79)
 
-> **현황.** 30.1 동작 키(속성 태그 75, #57)와 30.2 막대 제목(#79, #1412)을 구현했으며 30.2는 `BarTitleTest`, `MultiWindowTest`, `GraalVmSingleWindowTest`, `MacosMultiWindowTest`의 `fr30_2_*`로 검증합니다. CI 녹색 실행 ID 확인 후 `Done`으로 전환합니다.
+> **현황.** 30.1 동작 키(속성 태그 75, #57)와 30.2 막대 제목(#79, #1412)을 구현했으며 30.2는 `BarTitleTest`, `MultiWindowTest`, `SingleWindowTest`, `MacosMultiWindowTest`의 `fr30_2_*`로 검증합니다. CI 녹색 실행 ID 확인 후 `Done`으로 전환합니다.
 >
 > **1.0 작업(소유자, 2026-11-21).** 30.2는 1.0에 들어갑니다(이슈 #79).
 
@@ -3002,21 +2999,20 @@ if design.is_apple() {
 
 > [user] 2026-10-05 결정(리더 전달): 기본값은 OS 네이티브 메뉴이고, 앱이 표준 확장점으로 덮어쓰면 네이티브 메뉴 없이 그것만 보여 줍니다.
 
-- **기본값은 그 OS의 메뉴입니다.** macOS는 `NSMenu`, Windows는 Win32 팝업 메뉴(`TrackPopupMenuEx`)입니다. OS 메뉴를 쓰면 macOS의 서비스와 찾아보기 같은 시스템 항목과 그 플랫폼의 모양이 그대로 따라옵니다. **[leader, 2026-11-22]** 소유자의 2025-10-05 원칙은 기본 OS 네이티브 메뉴이지만, Linux(X11)에는 툴킷 없는 표준 OS 팝업 메뉴가 없으므로 데스크톱 메뉴 경로가 생기기 전까지 디자인 시스템이 그린 메뉴를 기본값으로 쓰며 다른 OS와 같은 항목과 사용 가능 상태를 유지합니다. **[leader, 2026-11-23]** 백엔드별로 적으면 이렇습니다. 지금 Linux 창은 둘이고 둘 다 X11입니다. Kotlin/Native 경로는 포크의 X11 창 모듈(`extended/window/native/linux`, cinterop은 `x11.def`뿐)이고, GraalVM 경로는 `renderer/desktop/src/X11Window.kt`입니다. Wayland 세션에서는 둘 다 XWayland로 돕니다. 어느 쪽에도 OS 팝업 메뉴 서비스가 없으므로 텍스트 메뉴는 두 백엔드 모두 디자인 시스템이 그린 메뉴입니다. 이 판단과, OS 팝업 메뉴를 가진 백엔드가 생겼을 때의 규칙은 33.2와 같습니다.
+- **기본값은 그 OS의 메뉴입니다.** macOS는 `NSMenu`, Windows는 Win32 팝업 메뉴(`TrackPopupMenuEx`)입니다. OS 메뉴를 쓰면 macOS의 서비스와 찾아보기 같은 시스템 항목과 그 플랫폼의 모양이 그대로 따라옵니다. **[leader, 2026-11-22]** 소유자의 2025-10-05 원칙은 기본 OS 네이티브 메뉴이지만, Linux(X11)에는 툴킷 없는 표준 OS 팝업 메뉴가 없으므로 데스크톱 메뉴 경로가 생기기 전까지 디자인 시스템이 그린 메뉴를 기본값으로 쓰며 다른 OS와 같은 항목과 사용 가능 상태를 유지합니다. **[leader, 2026-11-23]** 백엔드별로 적으면 이렇습니다. 지금 Linux 창은 포크의 X11 창 모듈(`extended/window/native/linux`, cinterop은 `x11.def`뿐) 하나이고, Wayland 세션에서는 XWayland로 돕니다. OS 팝업 메뉴 서비스가 없으므로 텍스트 메뉴는 디자인 시스템이 그린 메뉴입니다. 이 판단과, OS 팝업 메뉴를 가진 백엔드가 생겼을 때의 규칙은 33.2와 같습니다.
 - **붙여넣기(Paste) 사용 가능 상태는 클립보드를 따릅니다([leader, 2026-11-22]).** 클립보드에 텍스트가 있을 때만 붙여넣기 항목이 활성화되고, 비어 있거나 텍스트가 아니면 비활성화됩니다.
 - **`Menu`와 닫힌 `Dropdown`의 팝업은 33.2를 따릅니다([leader, 2026-11-23], 2026-11-22의 "디자인 시스템이 그린 팝업을 유지"를 대신합니다).** 항목만 담은 메뉴는 macOS, Windows, Android, iOS에서 OS 메뉴로 뜹니다. 맞춤 행(Ember의 모델·브랜치 선택기 등)처럼 임의 내용을 담는 팝업은 `Popover`(FR-77)로 쓰고, 디자인 시스템이 그리며 메뉴 키보드(화살표 순환, Home/End, Enter, Escape, 키보드 포커스 표시)를 제공합니다. Linux의 지금 백엔드에서는 `Menu`와 `Dropdown`도 디자인 시스템이 그립니다.
 - **새 API를 만들지 않습니다.** Compose의 표준 확장점인 `LocalContextMenuRepresentation`과 `LocalTextContextMenu`의 기본값을 OS 메뉴 구현으로 바꿔 제공합니다.
 - **앱이 덮어쓰면 그것 하나만 뜹니다.** 앱이 `CompositionLocalProvider`로 `ContextMenuRepresentation`이나 `TextContextMenu`를 직접 정하면(자체 디자인의 메뉴), OS 메뉴는 띄우지 않고 앱이 정한 것만 보여 줍니다.
 - **메뉴는 어느 경우에도 하나입니다.** OS 메뉴와 Compose 메뉴가 함께 뜨는 일은 없습니다.
 - **항목은 두 방식에 똑같이 들어갑니다.** `ContextMenuDataProvider`로 더한 항목과 텍스트의 잘라내기, 복사, 붙여넣기, 전체 선택이 OS 메뉴와 Compose 메뉴에 같은 순서와 같은 사용 가능 상태로 들어갑니다.
-- 이 구현은 포크(`compose-multiplatform-core-extended`)의 창 공통 로직에 두고, GraalVM 경로와 Kotlin/Native 경로가 같은 결과를 내는지 일치 시험으로 확인합니다.
+- 이 구현은 포크(`compose-multiplatform-core-extended`)의 창 공통 로직에 둡니다.
 
 수용 기준:
 1. 기본 상태에서 입력란과 `SelectionContainer` 안의 글자를 우클릭하면 OS 메뉴 하나가 뜹니다. macOS는 화면 캡처로 `NSMenu`임을 확인합니다.
 2. 앱이 `LocalContextMenuRepresentation`이나 `LocalTextContextMenu`를 덮어쓴 샘플에서는 앱이 정한 메뉴 하나만 뜨고 OS 메뉴는 뜨지 않습니다. 화면 캡처로 확인합니다.
 3. 두 경우 모두 우클릭 한 번에 메뉴 요청이 정확히 하나입니다. 메뉴 요청 수를 세는 시험으로 확인합니다.
 4. `ContextMenuDataProvider` 항목과 텍스트 항목(잘라내기, 복사, 붙여넣기, 전체 선택)이 두 방식에서 같은 순서와 같은 사용 가능 상태입니다. 항목 목록을 비교하는 시험으로 확인합니다.
-5. 같은 장면에서 GraalVM 경로와 Kotlin/Native 경로가 같은 항목과 같은 메뉴 종류를 냅니다(일치 시험).
 6. 실제 OS 메뉴의 모양과 시스템 항목(서비스, 찾아보기)은 기기에서 손으로 확인합니다.
 7. Linux(X11) 기본 텍스트 메뉴는 다른 OS와 같은 항목과 사용 가능 상태로 디자인 시스템 메뉴를 냅니다(시험 이름 `fr33_1_linux_drawn_text_menu_matches_items_and_enabled_state`).
 8. 클립보드가 비어 있으면 붙여넣기 항목이 비활성화되고, 클립보드에 텍스트가 있으면 활성화됩니다(시험 이름 `fr33_1_paste_enabled_state_follows_clipboard`).
@@ -3041,15 +3037,14 @@ if design.is_apple() {
 |---|---|---|
 | macOS | `NSMenu` | 결정 그대로입니다. |
 | Windows | `TrackPopupMenuEx` | 결정 그대로입니다. 텍스트 메뉴는 이미 포크의 Win32 창이 띄웁니다(`dxc_native_set_edit_menu`). |
-| Linux, Kotlin/Native(X11) | 디자인 시스템이 그린 메뉴 | 툴킷 없는 X11 창에는 OS 팝업 메뉴 서비스가 없습니다. |
-| Linux, GraalVM(X11) | 디자인 시스템이 그린 메뉴 | 같은 X11 창이므로 같은 까닭입니다. |
-| Linux, Wayland 세션 | 위 두 경로가 XWayland로 돕니다 | 직접 Wayland 창은 없습니다. Wayland의 `xdg_popup`도 앱이 그리는 표면일 뿐 메뉴 서비스가 아닙니다. |
+| Linux(X11) | 디자인 시스템이 그린 메뉴 | 툴킷 없는 X11 창에는 OS 팝업 메뉴 서비스가 없습니다. |
+| Linux, Wayland 세션 | 위 창이 XWayland로 돕니다 | 직접 Wayland 창은 없습니다. Wayland의 `xdg_popup`도 앱이 그리는 표면일 뿐 메뉴 서비스가 아닙니다. |
 | Android | `android.widget.PopupMenu` | 소유자 2026-11-23. Activity의 Compose 호스트 뷰(`LocalView`) 위, 앵커 자리에 놓은 뷰를 기준으로 엽니다. |
 | iOS | `UIMenu` | 소유자 2026-11-23. 앵커에서 코드로 여는 표시 방법은 구현 PR이 정해 여기에 적습니다. 후보는 `UIEditMenuInteraction`(iOS 16 이상, 위치를 주어 코드로 엽니다)과 앵커 위에 놓은 `UIButton`의 `showsMenuAsPrimaryAction`(사용자의 누름으로 열립니다)입니다. |
 | 웹 | 디자인 시스템이 그린 메뉴 | 브라우저에는 페이지가 코드로 여는 OS 팝업 메뉴가 없습니다. |
 
 - **Linux의 규칙.** DBusMenu(`com.canonical.AppMenu.Registrar`)는 전역 메뉴 막대이지 팝업 메뉴가 아니므로 OS 팝업 메뉴로 치지 않습니다. OS 팝업 메뉴를 주는 Linux 창 백엔드(툴킷 위에 선 창)가 생기면, 그 백엔드에서는 항목 메뉴가 OS 메뉴로 뜨고 이 표와 33.1에 그 백엔드의 행을 더합니다. 그린 메뉴인 백엔드도 항목, 순서, 사용 가능 상태는 OS 메뉴와 같습니다.
-- **창 쪽 코드는 포크에 둡니다.** OS 메뉴를 띄우는 창 코드(macOS의 `NSMenu`, Windows의 `TrackPopupMenuEx`, GraalVM과 Kotlin/Native 두 경로)는 `compose-multiplatform-core-extended`의 `extended` 브랜치에 두고 이 저장소는 고정 커밋을 옮깁니다. 이 저장소에는 항목을 넘기고 고른 번호를 받는 Renderer의 연결 코드만 둡니다. 포크 규칙은 데스크톱 창 코드의 것이므로, Android와 iOS의 메뉴 표시 코드는 지금의 플랫폼 연결 코드 옆(`renderer/android/src/bridge/`, `renderer/ios/src/`)에 둡니다.
+- **창 쪽 코드는 포크에 둡니다.** OS 메뉴를 띄우는 창 코드(macOS의 `NSMenu`, Windows의 `TrackPopupMenuEx`)는 `compose-multiplatform-core-extended`의 `extended` 브랜치에 두고 이 저장소는 고정 커밋을 옮깁니다. 이 저장소에는 항목을 넘기고 고른 번호를 받는 Renderer의 연결 코드만 둡니다. 포크 규칙은 데스크톱 창 코드의 것이므로, Android와 iOS의 메뉴 표시 코드는 지금의 플랫폼 연결 코드 옆(`renderer/android/src/bridge/`, `renderer/ios/src/`)에 둡니다.
 
 수용 기준(시험 이름은 구현 PR이 붙입니다):
 1. 글자, 단축키 표시, 비활성, 체크, 아이콘을 가진 항목과 구분선, 하위 메뉴를 담은 `Menu`를 열면, 창에 넘겨지는 OS 메뉴 항목 목록이 선언 순서와 상태 그대로이고 Compose 팝업은 만들어지지 않습니다. 가짜 창으로 항목 목록을 비교하는 Renderer 시험입니다.
@@ -3057,8 +3052,8 @@ if design.is_apple() {
 3. 닫힌 `Dropdown`의 선택지 목록이 선택지마다 항목 하나, 지금 고른 선택지에 체크로 OS 메뉴에 넘겨지고, 고르면 `ValueChanged`가 한 번 갑니다. 자동 시험입니다.
 4. `Role::Menu`를 가진 `Popover`는 OS 메뉴를 쓰는 플랫폼의 설정에서도 OS 메뉴를 열지 않고 그린 팝업을 엽니다. 자동 시험입니다.
 5. 항목이 아닌 노드를 내용에 가진 `Menu`는 `ProtocolError`를 보내고 그린 메뉴로 대신하지 않습니다. 자동 시험입니다.
-6. 같은 `Menu`에서 GraalVM 경로와 Kotlin/Native 경로가 macOS와 Windows 각각 같은 항목 목록을 냅니다(일치 시험).
-7. Linux의 두 X11 백엔드에서 `Menu`는 그린 메뉴로 뜨고, 항목, 순서, 사용 가능 상태가 1의 목록과 같습니다. 자동 시험입니다.
+6. 같은 `Menu`에서 macOS 창과 Windows 창이 같은 항목 목록을 냅니다(일치 시험).
+7. Linux의 X11 창에서 `Menu`는 그린 메뉴로 뜨고, 항목, 순서, 사용 가능 상태가 1의 목록과 같습니다. 자동 시험입니다.
 8. 손 확인(macOS): `Menu`가 `NSMenu`로 뜨는 것을 화면 캡처와 손쉬운 사용 검사기로 보고, 화살표, 글자로 찾기, Escape, VoiceOver 읽기를 확인합니다. 시스템 언어를 한국어로 두면 33.1의 표준 항목이 한국어로 나옵니다.
 9. 손 확인(Windows): `Menu`가 Win32 팝업 메뉴로 뜨는 것을 화면 캡처로 보고, 키보드와 Narrator 읽기를 확인합니다. CI의 Windows 작업에서 캡처합니다.
 10. Android와 iOS 각각에서, 가짜 표시기로 1부터 5까지와 같은 항목 목록, 이벤트, 종류 규칙을 확인합니다. 플랫폼이 못 싣는 어휘는 버려지고 나머지는 같은 순서와 상태입니다. 자동 시험입니다.
@@ -3160,7 +3155,7 @@ Notification::new("세션이 끝났습니다")
 
 #### 36.7 수용 기준
 
-1. macOS, Windows, Linux(GNOME) 배포 빌드에서 `PostNotification`이 그 플랫폼의 알림으로 나타나고, 제목과 본문이 보낸 글자와 같습니다. 수동 확인이며 native-image 빌드에서 기록합니다. [**손 확인 대기**: darkpyonix#141(macOS, Linux, Windows)]
+1. macOS, Windows, Linux(GNOME) 배포 빌드에서 `PostNotification`이 그 플랫폼의 알림으로 나타나고, 제목과 본문이 보낸 글자와 같습니다. 수동 확인이며 배포 빌드에서 기록합니다. [**손 확인 대기**: darkpyonix#141(macOS, Linux, Windows)]
 2. 본문을 누르면 `NotificationActivated`가 보낸 `key`와 `action = 0`을 싣고 **정확히 한 번** 오고, 앱의 창이 앞으로 옵니다. 동작 버튼을 누르면 그 번호가 오고 창은 앞으로 오지 않습니다. [**논리 증명, 손 확인 대기**: `fr36_a_press_reaches_the_host_exactly_once_with_its_key_and_action`, `fr36_an_activation_knows_whether_a_button_was_pressed`, `fr36_linux_a_press_comes_back_as_its_key_and_only_the_body_raises_the_window`. 실제 알림 센터에서는 darkpyonix#141]
 3. 같은 `key`로 두 번 보내면 알림 센터에 하나만 남고 두 번째 내용이 보입니다. `WithdrawNotification`을 보내면 사라집니다. [**논리 증명, 손 확인 대기**: `fr36_the_same_key_replaces_and_a_withdrawal_takes_it_away`, `fr36_linux_the_same_key_replaces_the_notification_it_posted`, `fr36_linux_withdrawing_closes_the_notification`. darkpyonix#141]
 4. 권한이 `NotDetermined`일 때 첫 `PostNotification`이 플랫폼의 권한 요청을 띄우고, 허락하면 그 알림이 나타나며 `NotificationPermissionChanged(Granted)`가 한 번 옵니다. 거절하면 알림이 나타나지 않고 `Denied`가 한 번 오며, 그 뒤의 `PostNotification`은 권한을 다시 묻지 않습니다. [**논리 증명, 손 확인 대기**: `fr36_the_first_post_asks_for_permission_and_a_yes_shows_it`, `fr36_a_no_drops_the_notification_reports_denied_once_and_is_never_asked_again`, `fr36_permission_is_reported_once_and_then_only_when_it_changes`, `fr36_the_application_can_ask_first_and_only_one_prompt_is_up_at_a_time`. darkpyonix#141]
@@ -3298,7 +3293,7 @@ Notification::new("세션이 끝났습니다")
 
 #### 38.7 수용 기준
 
-1. 한글 조합 중에는 변경 이벤트가 나가지 않고, 확정되면 한 번 나갑니다(native-image 수동 확인, §6 방식으로 기록).
+1. 한글 조합 중에는 변경 이벤트가 나가지 않고, 확정되면 한 번 나갑니다(배포 빌드에서 수동 확인, §6 방식으로 기록).
 2. 임의의 편집 열(입력, 붙여넣기, 실행 취소, 여러 줄 삭제)을 거친 뒤, 버전 0의 내용에 변경 이벤트를 차례로 적용한 결과가 Renderer의 버퍼와 같습니다. UTF-16 서로게이트 쌍(이모지)이 들어간 줄을 포함합니다.
 3. 오래된 `base_version`의 Host 편집은 범위가 옮겨져 맞는 자리에 들어가고, 사용자가 그 사이에 고친 곳과 겹치면 거절 이벤트가 나갑니다.
 4. 버전 n의 밑줄은, 그 앞에 줄을 끼워 넣으면 아래로 따라가고, 그 범위를 지우면 사라집니다. Host로 가는 이벤트 없이 그렇게 됩니다.
@@ -3312,7 +3307,7 @@ Notification::new("세션이 끝났습니다")
 12. 편집기가 포커스를 얻고 잃을 때 `EditorFocusChanged`가 한 번씩 갑니다(fr38_editor_focus_changes_reach_the_host).
 13. `Folds`로 접을 수 있는 구간을 보내면 그 줄들이 접히고 접힌 줄은 그려지지 않습니다. 사용자가 접거나 펴면 `FoldChanged`가 가고, `SetFolded`로 Host도 접고 폅니다. 접힌 구간 안의 편집, 선택, 장식은 접힌 줄에 가려져도 문서 좌표를 잃지 않습니다(fr38_folded_ranges_hide_lines_and_report_toggles).
 14. `GutterDecorations`가 줄 번호 옆에 그려지고 편집을 따라 움직입니다(기준 4와 같은 규칙). 누르면 `DecorationActivated`가 그 id를 싣고 갑니다(fr38_gutter_decorations_follow_edits_and_activate).
-15. IME 조합이 시작되고 끝날 때 `CompositionChanged`가 한 번씩 갑니다. 조합 중인 글자는 이벤트에 실리지 않고 Renderer에만 있습니다(D5). 조합 중에는 `CodeChanged`가 나가지 않는다는 기준 1은 그대로입니다(fr38_composition_signal_carries_no_text, native-image 수동 확인은 기준 1과 함께 §6 방식으로 기록).
+15. IME 조합이 시작되고 끝날 때 `CompositionChanged`가 한 번씩 갑니다. 조합 중인 글자는 이벤트에 실리지 않고 Renderer에만 있습니다(D5). 조합 중에는 `CodeChanged`가 나가지 않는다는 기준 1은 그대로입니다(fr38_composition_signal_carries_no_text, 배포 빌드의 수동 확인은 기준 1과 함께 §6 방식으로 기록).
 16. 변경 표시 막대. 색이 `DiffAdded`, `DiffModified`, `DiffRemoved` 중 하나인 `Bar` 거터 장식은 변경 표시 막대로 그려집니다. 새 장식 종류와 와이어 변경은 없고, 줄마다 레코드 하나입니다. 소유자가 디자인을 목업에 맞추라고 정했고, 값은 목업 `editor.css`의 `.ed-gm`(폭 4px, 오른쪽 간격 `--sp3` 12px, 줄 번호 열 바로 오른쪽)이며 색은 추가가 `DiffAdded`, 수정이 `DiffModified`, 삭제가 `DiffRemoved`입니다(목업에는 삭제 색이 없어 `DiffRemoved`를 씁니다). 승인: 감독자 B(위임 권한), 요청: 감독자 A.
     1. 폭은 4dp 고정이고 줄 높이에 비례하지 않습니다. 막대는 줄 번호 열 바로 오른쪽에 붙고, 그 오른쪽에 12dp 간격을 둔 뒤 코드가 시작됩니다. 막대의 높이는 그 줄의 높이 전부이고, 이어지는 줄의 막대는 끊기지 않고 이어져 보입니다. 위치와 폭은 `CodeEditorLook`의 토큰이고, 디자인 시스템이 값을 바꿀 수 있습니다.
     2. 색이 `Diff*`가 아닌 `Dot`, `Bar`, `Glyph`는 지금과 같은 모양과 자리에 그려집니다. 변경 표시 막대가 있어도 그 장식들은 사라지지 않습니다.
@@ -3681,15 +3676,15 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 ### FR-92 `WebView`: 창 안의 웹 콘텐츠 위젯 (`Agreed`, 포크 #332, PR #1127, [owner, 2026-12-04], [leader, 2026-12-04])
 
-> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332)이고, API는 포크 PR #333(`org.thisisthepy.compose.window`의 `WebViewHost`, macOS 백엔드), #335(Windows 백엔드), #341(Linux 백엔드와 데스크톱 백엔드가 함께 쓰는 `NativeWebViewHost`), #344, #345(iOS와 GraalVM 경로), #347(Android 백엔드)에 있다. 여섯 PR은 #333부터 차례로 쌓인 한 줄이고 서로를 대신하지 않는다. 허용할 출처 목록은 포크 이슈 #357, `file://` 폴더는 포크 이슈 #359가 맡는다. Kotlin/Native에서는 `AppleWebViewHost`(macOS, iOS), `WindowsWebViewHost`, `LinuxWebViewHost`가 모두 `NativeWebViewHost`이고, GraalVM에서는 `GraalWebViewHost` 하나가 모든 OS를 맡는다. 각 OS 이미지의 링크 줄은 포크의 `extended/window/graalvm/graalvm-webview/README.md`에 있다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정하고, dioxus-compose의 `<webview>` 요소(dioxus-compose FR-92, 초안 PR #318)는 이 와이어를 쓴다. 코드는 아직 없다.
+> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332)이고, API는 포크 PR #333(`org.thisisthepy.compose.window`의 `WebViewHost`, macOS 백엔드), #335(Windows 백엔드), #341(Linux 백엔드와 데스크톱 백엔드가 함께 쓰는 `NativeWebViewHost`), #344(iOS), #347(Android 백엔드)에 있다. 다섯 PR은 #333부터 차례로 쌓인 한 줄이고 서로를 대신하지 않는다. 허용할 출처 목록은 포크 이슈 #357, `file://` 폴더는 포크 이슈 #359가 맡는다. Kotlin/Native에서는 `AppleWebViewHost`(macOS, iOS), `WindowsWebViewHost`, `LinuxWebViewHost`가 모두 `NativeWebViewHost`이다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정하고, dioxus-compose의 `<webview>` 요소(dioxus-compose FR-92, 초안 PR #318)는 이 와이어를 쓴다. 코드는 아직 없다.
 >
 > **합의(2026-12-04).** 소유자: `WebView`는 모든 대상에 있다. 웹, iOS, Android도 1.0의 수용 범위다. 휴대폰에도 PWA가 설치되기 때문이다. 웹은 대체 내용만 그리지 않고 진짜 `<iframe>`을 FR-81의 Web 자리에 놓는다(INTENT C1). 리더가 2026-11-29에 정한 것: Cargo 기능 `webview`(기본 꺼짐), Linux는 X11과 XEmbed. 리더가 2026-12-04에 정한 것: 초안의 열린 질문들의 답이고, 아래 각 줄에 들어 있다.
 
 창 안의 한 사각형에 OS 웹뷰를 놓는 위젯이다. VS Code Web 세션(Ember의 `ember/ide-webview`, Ember INTENT D58), 플러그인의 웹 페이지, 문서 미리보기, 로그인 페이지처럼 **앱이 만들지 않은 웹 콘텐츠**를 보이는 자리다. 앱의 UI를 HTML로 짜는 자리가 아니다(C1). 탭, 방문 기록 화면, 다운로드 같은 브라우저 기능도 없다. 필요한 앱이 Compose로 만든다.
 
 - **FR-81 위에 선다.** 배치, 조상의 클립, 위에 뜬 오버레이(메뉴, 팝오버, 다이얼로그, 시트)의 구멍, 겹침 순서, 숨김, 포커스 사건은 FR-81의 `NativeView` 자리가 이미 한다. FR-81에서는 Host가 만든 뷰를 받았지만, `WebView`에서는 **Renderer가 뷰를 만들고** 그 핸들을 같은 자리에 붙인다. 핸들은 경계를 건너지 않는다. 그래서 FR-81의 배치, 입력, 포커스 규칙(같은 프레임에 따라 움직임, 구멍 안의 입력은 장면의 것, 키와 IME는 포커스를 가진 쪽의 것)이 그대로 적용된다.
-- **플랫폼별 웹뷰.** 아래 표와 같다. 뷰를 만드는 코드는 포크의 창 모듈에 백엔드마다 하나씩 있다: `extended/window/apple-webview`(`AppleWebViewHost`, macOS와 iOS, 포크 PR #333, #344), `extended/window/windows-webview`(`WindowsWebViewHost`, #335), `extended/window/linux-webview`(`LinuxWebViewHost`, #341), `extended/window/graalvm/graalvm-webview`(`GraalWebViewHost`, #345), `extended/window/android-webview`(`AndroidWebViewHost`, `android.webkit.WebView`, #347). 공통 API(`WebViewHost`, `NativeWebViewHost`, `WebViewBridge`, `WebViewOrigins`)는 `extended/window/common`에 있다. 웹 대상의 `<iframe>`은 Renderer의 Kotlin/Wasm이 DOM에 직접 만든다. 이 저장소에는 Renderer의 연결 코드만 둔다(AGENTS.md의 포크 규칙).
-- **Cargo 기능 `webview`, 기본 꺼짐(NFR-2).** 와이어(위젯, 속성, 이벤트, 명령, 열거형)는 기능과 상관없이 모든 빌드에 늘 있다. 스키마 해시가 하나여야 Host와 Renderer가 기능 조합마다 어긋나지 않기 때문이다. 기능 `webview` 뒤에 있는 것은 Rust의 작성 API뿐이다. `WebView` 위젯의 Rust API, Renderer의 연결 코드, 포크의 웹뷰 모듈(`apple-webview`, `windows-webview`, `linux-webview`, `graalvm-webview`, `android-webview`)은 앱이 이 기능을 켤 때만 빌드되고 링크된다. 그래서 렌더러 릴리스 자산은 데스크톱 OS마다 두 벌(웹뷰 있음, 없음)이고, Host의 빌드 스크립트가 기능 `webview`에 따라 하나를 고른다. 웹뷰 모듈을 늘 링크하고 늦게 불러오기만 하는 한 벌로는 기준 2(기호도 참조도 없음)를 지킬 수 없기 때문이다. 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 코드도 웹뷰 라이브러리 참조도 없다. 기능을 켠 앱도 웹뷰 라이브러리와 런타임(WebView2 로더, WebKitGTK, macOS의 WebKit 프레임워크)은 첫 `WebView` 노드가 만들어질 때 불러온다(Linux는 `dlopen`). 기능을 켰을 때 실행 파일이 늘어나는 크기는 측정해 이 항목에 적는다. iOS와 Android는 앱 패키지 하나에 들어가므로 자산을 나누지 않고, 기능이 꺼지면 연결 코드를 컴파일하지 않는다. 웹은 `<iframe>`이 브라우저의 것이라 불러올 라이브러리가 없다.
+- **플랫폼별 웹뷰.** 아래 표와 같다. 뷰를 만드는 코드는 포크의 창 모듈에 백엔드마다 하나씩 있다: `extended/window/apple-webview`(`AppleWebViewHost`, macOS와 iOS, 포크 PR #333, #344), `extended/window/windows-webview`(`WindowsWebViewHost`, #335), `extended/window/linux-webview`(`LinuxWebViewHost`, #341), `extended/window/android-webview`(`AndroidWebViewHost`, `android.webkit.WebView`, #347). 공통 API(`WebViewHost`, `NativeWebViewHost`, `WebViewBridge`, `WebViewOrigins`)는 `extended/window/common`에 있다. 웹 대상의 `<iframe>`은 Renderer의 Kotlin/Wasm이 DOM에 직접 만든다. 이 저장소에는 Renderer의 연결 코드만 둔다(AGENTS.md의 포크 규칙).
+- **Cargo 기능 `webview`, 기본 꺼짐(NFR-2).** 와이어(위젯, 속성, 이벤트, 명령, 열거형)는 기능과 상관없이 모든 빌드에 늘 있다. 스키마 해시가 하나여야 Host와 Renderer가 기능 조합마다 어긋나지 않기 때문이다. 기능 `webview` 뒤에 있는 것은 Rust의 작성 API뿐이다. `WebView` 위젯의 Rust API, Renderer의 연결 코드, 포크의 웹뷰 모듈(`apple-webview`, `windows-webview`, `linux-webview`, `android-webview`)은 앱이 이 기능을 켤 때만 빌드되고 링크된다. 그래서 렌더러 릴리스 자산은 데스크톱 OS마다 두 벌(웹뷰 있음, 없음)이고, Host의 빌드 스크립트가 기능 `webview`에 따라 하나를 고른다. 웹뷰 모듈을 늘 링크하고 늦게 불러오기만 하는 한 벌로는 기준 2(기호도 참조도 없음)를 지킬 수 없기 때문이다. 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 코드도 웹뷰 라이브러리 참조도 없다. 기능을 켠 앱도 웹뷰 라이브러리와 런타임(WebView2 로더, WebKitGTK, macOS의 WebKit 프레임워크)은 첫 `WebView` 노드가 만들어질 때 불러온다(Linux는 `dlopen`). 기능을 켰을 때 실행 파일이 늘어나는 크기는 측정해 이 항목에 적는다. iOS와 Android는 앱 패키지 하나에 들어가므로 자산을 나누지 않고, 기능이 꺼지면 연결 코드를 컴파일하지 않는다. 웹은 `<iframe>`이 브라우저의 것이라 불러올 라이브러리가 없다.
 - **만들기는 비동기다.** WebView2는 만드는 데 몇십 ms가 걸리고 결과를 콜백으로 준다. 뷰가 준비되기 전과, 웹뷰를 쓸 수 없을 때, 그리고 웹 콘텐츠 프로세스가 죽은 뒤에는 노드의 **대체 내용 슬롯**(자식들)을 Compose로 그린다. 앱이 대체 내용을 주지 않으면 빈 사각형이다. 포크의 `WebViewHost.availability`가 `Unavailable(reason)`이거나 만들기가 실패하면(`onFailed`) `WebViewUnavailable` 이벤트가 노드마다 한 번 온다. 페이로드는 이유 문자열 하나다(FR-53의 `WindowUnavailable`과 같은 모양). 이유는 없는 라이브러리나 런타임의 이름, 또는 실패 내용이다. XWayland 없는 Wayland 세션의 이유는 `"Wayland session without XWayland"`다(FR-81과 같은 처지). 뷰가 준비되면(`onReady`, 언제나 만들기 호출이 돌아온 뒤) 대체 내용 대신 뷰가 보인다.
 - **속성.** 내용은 `url` 하나, 또는 `html`과 선택적 `base_url`이다. `url`이나 `html`이 바뀌면 다시 불러온다. 다음 속성은 **만들 때 읽고, 바뀌면 뷰를 다시 만든다**: 개발자 도구 `dev_tools`, 쿠키와 저장소를 둘 `profile`(이름 하나, 경로는 Renderer가 앱의 데이터 폴더 아래에 정한다; 비면 임시), 문서 시작 스크립트 `document_start_scripts`, 사용자 에이전트 접미사 `user_agent_suffix`, 앱이 답하는 스킴 이름 `schemes`(`app`, `ember` 등), 앱의 출처로 칠 출처 목록 `allowed_origins`(설정한 `url`의 출처와 앱 스킴은 늘 들어간다), `file://`을 허용할 폴더 하나 `file_root`(절대 경로; 비면 `file://`은 막힌다). 다시 만들면 페이지 상태가 사라지므로, Host는 그런 변경이 처음 일어난 노드마다 한 번 디버그 경고를 로그에 남긴다. 투명한 바탕은 없다. macOS에 공개 API가 없어 포크가 넣지 않았다.
 - **개발자 도구.** Host가 정한다. Rust 프로필이 `debug_assertions`를 끈 빌드(릴리스)에서 Host는 `dev_tools`에 늘 거짓을 보내고, Renderer는 받은 값을 그대로 따른다. Renderer는 Rust 프로필을 볼 수 없으므로 판단하지 않는다.
@@ -3704,7 +3699,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 - **페이지 쪽 다리.** Renderer가 문서 시작 스크립트 하나로 `window.darkpyonix.postMessage(json)`(페이지에서 Host로, `WebMessage`)와 `window.darkpyonix.addEventListener('message', ...)`(Host에서 페이지로)를 정의한다. 이 다리는 앱의 출처(설정한 `url`의 출처, 앱 스킴, `allowed_origins`; 포크의 `WebViewOrigins`)에만 설치되고, 다른 출처나 프레임의 메시지는 버린다. `WebFocusLeaving`과 `WebTitleChanged`는 출처와 상관없이 어느 페이지에서나 온다. 웹 대상의 차이는 아래 "웹 대상"에 있다.
 - **보안 기본값.** 주 프레임 이동은 모두 `WebNavigationStarting`을 거친다. 핸들러가 없으면 앱의 출처(위와 같음)만 허용한다. 새 창은 열리지 않고 `WebNewWindowRequested`로 알려질 뿐이다. `file://`은 `file_root`가 비어 있으면 막고, 있으면 그 폴더 아래만 허용한다. 개발자 도구는 꺼져 있다.
 - **포커스, 키, IME.** 페이지 안의 글자 입력과 IME 조합은 웹뷰의 것이고, 장면의 IME 세션은 웹뷰가 포커스를 가진 동안 끝나 있다(C5는 Compose가 그리는 글자에 대한 조건이고, 웹 페이지의 글자는 그 페이지의 것이다). 페이지를 누르면 Compose 포커스가 이 노드로 오고 `NativeViewFocus(1)`이 온다. Tab으로 노드에 들어오면 페이지의 첫 요소(Shift+Tab이면 마지막)에 포커스가 가고, 페이지 끝에서 Tab이 나가면 `WebFocusLeaving`(방향) 뒤에 `NativeViewFocus(0)`이 오고 Compose 포커스가 다음(또는 앞) 노드로 간다. 앱의 단축키(Cmd/Ctrl+W, Q, 앱의 키맵)는 페이지보다 먼저 앱에 오며, FR-12의 `KeyDown`으로 와서 소비되지 않으면 페이지로 간다. iOS와 Android의 화면 키보드는 페이지의 입력 칸이 띄우고, Compose의 IME 세션과 섞이지 않는다.
-- **Linux 창 루프.** WebKitGTK는 창의 스레드에서 GTK 메인 컨텍스트를 돌려야 한다. `WebView`가 하나라도 살아 있는 동안 Renderer의 X11 창 루프(Kotlin/Native와 GraalVM 둘 다)는 창의 X 연결과 함께 포크의 `pollDescriptors()`(GLib의 `g_main_context_query`가 준 서술자들)를 기다리고, 돌 때마다 `pump()`를 부른다. 만든 뒤의 `onReady`는 그 첫 `pump()`에서 온다. 살아 있는 `WebView`가 없으면 루프는 지금과 같고 GTK를 건드리지 않는다. Windows와 macOS에서는 두 호출이 아무 일도 하지 않으므로, 루프는 OS와 상관없이 같은 모양으로 부를 수 있다. 이 둘은 Renderer 안의 호출이고 경계 진입점이 아니다.
+- **Linux 창 루프.** WebKitGTK는 창의 스레드에서 GTK 메인 컨텍스트를 돌려야 한다. `WebView`가 하나라도 살아 있는 동안 Renderer의 X11 창 루프는 창의 X 연결과 함께 포크의 `pollDescriptors()`(GLib의 `g_main_context_query`가 준 서술자들)를 기다리고, 돌 때마다 `pump()`를 부른다. 만든 뒤의 `onReady`는 그 첫 `pump()`에서 온다. 살아 있는 `WebView`가 없으면 루프는 지금과 같고 GTK를 건드리지 않는다. Windows와 macOS에서는 두 호출이 아무 일도 하지 않으므로, 루프는 OS와 상관없이 같은 모양으로 부를 수 있다. 이 둘은 Renderer 안의 호출이고 경계 진입점이 아니다.
 - **뷰의 핸들.** Windows의 자식 HWND, Apple의 `NSView`/`UIView`, Linux의 GtkPlug X 창은 포크의 `NativeViews.attach`로, Android의 `View`는 `AndroidView`로, 웹의 `<iframe>`은 FR-81의 Web 자리로 붙는다.
 - **iOS.** `WKWebView`를 FR-81의 iOS 자리(`UIKitView`)에 붙인다. 앱 스킴은 `WKURLSchemeHandler`가 받는다. 웹 콘텐츠 프로세스가 끝나면(`webViewWebContentProcessDidTerminate`) `WebProcessGone`이다. `dev_tools`는 iOS 16.4 이상의 `isInspectable`이다. 앱 단축키는 하드웨어 키보드가 있을 때 `UIKeyCommand`로 먼저 앱에 온다.
 - **Android.** `android.webkit.WebView`를 FR-81의 Android 자리(`AndroidView`)에 붙인다. Android의 WebView는 임의의 스킴으로 문서를 열 수 없다. 그래서 앱 스킴 `s`의 URL `s://host/path`는 페이지에서 `https://host.s.localhost/path`로 보이고(스킴마다 따로인 출처. `.localhost`는 네트워크로 해석되지 않는다. 스킴마다 출처가 달라서 허용 출처와 저장소가 스킴끼리 섞이지 않는다. fork #347의 `SchemeHosts`), `shouldInterceptRequest`가 받는다. 이벤트의 URL은 언제나 `s://host/path`의 모양이므로 Host 코드는 OS마다 같다. `shouldInterceptRequest`는 WebView의 스레드에서 불리므로, Renderer는 요청을 UI 스레드로 넘겨 이벤트로 보내고 그 스레드는 답을 기다린다(30초 규칙은 같다). 시스템 WebView 패키지가 없거나 꺼져 있으면 `WebViewUnavailable`, 렌더러 프로세스가 끝나면(`onRenderProcessGone`) `WebProcessGone`이다. `dev_tools`는 `setWebContentsDebuggingEnabled`이다. 시스템의 뒤로 가기는 FR-91의 규칙을 따르고, 페이지의 기록을 거슬러 가는 일은 앱이 `go_back`으로 한다.
@@ -4771,7 +4766,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 9. `register_owned`로 등록한 글꼴을 `release_asset`으로 내리면 다음 배치 뒤 Host가 그 바이트를 해제하고, Renderer도 `ReleaseAsset` 뒤 그 바이트를 붙잡아 두지 않습니다(fr48_released_owned_font_bytes_are_freed, fr48_a_released_font_lets_go_of_its_bytes).
 10. 한 배치에서 글꼴 하나를 내리고 다른 에셋을 등록해 등록 개수가 그대로여도, 내린 글꼴을 쓰던 `TextField`와 코드 편집기가 다음 글꼴로 넘어가고 `ProtocolError`를 냅니다(fr48_font_cache_follows_asset_identity).
 11. **플랫폼 범위**(리더 결정 2026-12-03). SPEC이 정한 모든 Renderer에서 확인해야 `Done`입니다.
-    - 데스크톱 JVM(개발 셸, GraalVM 이미지와 같은 소스): 기준 1부터 7, 9, 10의 시험이 `./kotlin test -p jvm`에서 통과합니다(`FontAssetTest`, `FontStackTest`).
+    - 데스크톱 JVM(개발 셸, 배포되는 렌더러와 같은 인터프리터 소스): 기준 1부터 7, 9, 10의 시험이 `./kotlin test -p jvm`에서 통과합니다(`FontAssetTest`, `FontStackTest`).
     - Kotlin/Native macOS(Skia, CoreText), Linux(Skia, FreeType), Windows(Skia, DirectWrite): 기준 1, 3, 4, 6, 7의 같은 이름 시험이 공유 시험 파일로 각 모듈의 `./kotlin test -m macos`, `-m linux`, `-m windows`에서 통과합니다.
     - iOS: 같은 공유 시험이 시뮬레이터의 `./kotlin test -m ios`에서 통과합니다.
     - Web(Kotlin/Wasm, 같은 Skia 파일): 같은 공유 시험이 브라우저에서 통과합니다.
@@ -4891,7 +4886,7 @@ Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱
 
 #### 50.4 모든 렌더러가 구현합니다
 
-지원하지 않는 렌더러라는 경우는 **없습니다**. Android, 데스크톱 JVM과 GraalVM, 데스크톱 Kotlin/Native, iOS, 웹의 렌더러가 모두 구현합니다. 모양은 공통 Kotlin 코드(`ContinuousCornerShape`가 있는 파일)에 한 벌만 두고 렌더러마다 따로 쓰지 않습니다. 구현하지 않은 렌더러는 스키마 해시가 같아도 이 수정자를 받으면 `ProtocolError`가 아니라 빌드가 깨지도록 인터프리터의 수정자 분기에 빠짐 없이 넣습니다.
+지원하지 않는 렌더러라는 경우는 **없습니다**. Android, 데스크톱 JVM, 데스크톱 Kotlin/Native, iOS, 웹의 렌더러가 모두 구현합니다. 모양은 공통 Kotlin 코드(`ContinuousCornerShape`가 있는 파일)에 한 벌만 두고 렌더러마다 따로 쓰지 않습니다. 구현하지 않은 렌더러는 스키마 해시가 같아도 이 수정자를 받으면 `ProtocolError`가 아니라 빌드가 깨지도록 인터프리터의 수정자 분기에 빠짐 없이 넣습니다.
 
 구현에서 정한 것():
 
@@ -5148,7 +5143,7 @@ toolkit이 다른 내용 위에 띄워 그리는 면은 전부 Compose의 `Popup
 - **종료 요청.** 사용자나 시스템이 앱을 끝내라고 하면(macOS의 Dock 종료, 로그아웃과 시스템 종료, 앱 메뉴의 종료와 ⌘Q) 렌더러는 프로세스를 그 자리에서 끝내지 않고 루프를 끝냅니다. `run`이 0을 반환하고, 앱이 창 루프 뒤에 둔 마무리가 돕니다. `LastWindowClosed`의 값과 관계없습니다. [leader 승인] (darkpyonix leader, 2026-12-26, #1308)
 - 종료 요청은 창마다 `WindowCloseRequested`를 보내지 않으며 앱이 막을 수 없습니다. 열려 있던 창은 다시 열기 키로 기억됩니다(53.2). 대화상자가 열려 있어도 같습니다. 저장하지 않은 것은 앱이 마무리에서 보관합니다.
 - 로그아웃 중의 종료 요청을 취소로 답하지 않습니다. 취소로 답하면 로그아웃이 멈춥니다.
-- macOS의 앱 메뉴에는 "<앱 이름> 가리기"(⌘H)와 "<앱 이름> 종료"(⌘Q)가 있습니다. 두 macOS 경로(Kotlin/Native, GraalVM)가 같습니다. 창과 메뉴 코드는 포크에 둡니다.
+- macOS의 앱 메뉴에는 "<앱 이름> 가리기"(⌘H)와 "<앱 이름> 종료"(⌘Q)가 있습니다. 창과 메뉴 코드는 포크에 둡니다.
 - 한 창 방식에서도 같습니다.
 
 #### 53.7 탭을 끌어 새 창으로 떼어 내기
@@ -5196,7 +5191,7 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 | iOS(iPhone) | `UIWindowScene` 하나, 한 번에 하나만 보임 | 필수 |
 | Linux (Wayland 직접) | 해당 없음 | 데스크톱 렌더러의 Linux 창은 X11이고 Wayland에서는 XWayland로 돕니다. Wayland 프로토콜은 앱이 창의 화면 위치를 정하거나 읽는 길을 주지 않으므로, Wayland 창을 직접 열게 되면 `Position`과 `DragFromPointer`의 따라 옮기기는 `xdg_toplevel.move`로 바꿔야 합니다. 그때 이 항목을 고칩니다 |
 | Web | 해당 없음 | 브라우저 탭 하나가 문서 하나입니다. `window.open`은 다른 문서이고 같은 wasm 메모리를 나누지 않습니다(PR-6) |
-| GraalVM native-image 경로 | 해당 없음 | 출시되지 않는 경로입니다(D4). JVM 개발 셸(D7)은 Compose Desktop의 `Window`를 그대로 써서 여러 창을 엽니다 |
+| JVM 개발 셸(D7) | 해당 없음 | 출시되지 않습니다. Compose Desktop의 `Window` 하나를 엽니다 |
 
 **Android.**
 
@@ -5216,7 +5211,7 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 - **iPhone**도 장면 여럿을 가질 수 있지만 한 번에 하나만 보입니다. 거기서 "새 창 열기"는 **새 장면으로 넘어가는 것**입니다. 새 장면이 앞에 오고 전에 보이던 장면은 배경으로 갑니다. 그 창은 `WindowFocusChanged(0)`을 받고 닫히지 않으며, 앱 전환기에서 다시 고를 수 있습니다. 끌어서 떼어 내기는 없습니다(53.7.1).
 - **장면의 연결이 끊겨도 창은 남습니다.** 시스템은 배경의 장면을 메모리 때문에 끊었다가(`sceneDidDisconnect`) 나중에 다시 잇습니다. 끊길 때 Renderer는 그 장면의 Compose 화면만 버리고 `Window` 노드와 그 하위의 상태는 그대로 둡니다. 같은 장면 세션이 다시 이어지면(`scene(_:willConnectTo:)`의 세션 `userInfo`에 노드 id) 같은 노드를 다시 그립니다. 프로세스가 죽은 뒤에 이어지면 `RestoreKey`로 `WindowRequested`가 옵니다. 사용자가 앱 전환기에서 장면을 닫으면(`didDiscardSceneSessions`) `WindowClosed`입니다. 앱이 `Window` 노드를 지우면 Renderer가 `requestSceneSessionDestruction`으로 장면을 닫습니다.
 
-- **해당 없는 곳에서도 여러 창 방식의 앱이 돕니다.** Web과 GraalVM 경로에서는 첫 `Window` 노드가 그 화면 하나에 그려지고, 그 뒤의 `Window` 노드는 열리지 않으며 그 노드에 `WindowUnavailable` 이벤트가 한 번 옵니다. 앱은 이것을 보고 탭을 원래 자리에 둡니다. 크래시도 `ProtocolError`도 아닙니다. 필수 플랫폼에서도 시스템이 창을 거절하면(Android의 다중 창을 끈 기기, 장면 요청의 실패) 같은 이벤트가 옵니다.
+- **해당 없는 곳에서도 여러 창 방식의 앱이 돕니다.** Web과 JVM 개발 셸에서는 첫 `Window` 노드가 그 화면 하나에 그려지고, 그 뒤의 `Window` 노드는 열리지 않으며 그 노드에 `WindowUnavailable` 이벤트가 한 번 옵니다. 앱은 이것을 보고 탭을 원래 자리에 둡니다. 크래시도 `ProtocolError`도 아닙니다. 필수 플랫폼에서도 시스템이 창을 거절하면(Android의 다중 창을 끈 기기, 장면 요청의 실패) 같은 이벤트가 옵니다.
 
 #### 53.10 와이어
 
@@ -5368,7 +5363,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 #### 54.4 화면 밖 그리기와 PNG (`export`)
 
-- 렌더러에 **화면 밖 그리기 진입점 하나**(`compose_rust_renderer_draw_offscreen`, PR-2)를 더합니다. 창을 그리는 것과 같은 Compose 장면을 창 없이 만들고, Skia의 CPU 래스터 표면(RGBA 8888, premul, sRGB)에 가상 시각으로 그려 픽셀을 호출한 쪽의 버퍼에 씁니다. 창, GPU, 디스플레이 연결을 쓰지 않습니다. 데스크톱 렌더러 모두(Kotlin/Native macOS, Linux, Windows와 GraalVM)가 내보냅니다.
+- 렌더러에 **화면 밖 그리기 진입점 하나**(`compose_rust_renderer_draw_offscreen`, PR-2)를 더합니다. 창을 그리는 것과 같은 Compose 장면을 창 없이 만들고, Skia의 CPU 래스터 표면(RGBA 8888, premul, sRGB)에 가상 시각으로 그려 픽셀을 호출한 쪽의 버퍼에 씁니다. 창, GPU, 디스플레이 연결을 쓰지 않습니다. 데스크톱 렌더러 모두(macOS, Linux, Windows)가 내보냅니다.
 - PNG는 도구가 씁니다. 렌더러는 픽셀만 돌려주고, 인코딩과 텍스트 덩어리는 `compose-rust-preview`가 맡습니다. 그리는 길은 이 진입점 하나이고, JVM으로 그리는 길은 두지 않습니다.
 - 그림의 픽셀 크기는 논리 크기 곱하기 배율입니다(1440x900, 배율 2면 2880x1800).
 - **시계는 가상입니다.** 기본은 프레임 시각을 16ms씩 진행해 실행 중인 애니메이션(FR-41.2)이 없어질 때까지 간 뒤 그립니다. 10초를 넘으면 10초 시점을 그리고 경고합니다. `--at-ms <n>`이면 그 시각을 그립니다. 커서 깜빡임은 그리지 않습니다.
@@ -5583,7 +5578,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 5. 수정자를 떼면(제거 전달 뒤) 확장 상태와 동작이 사라지고 FR-68의 기본으로 돌아옵니다(시험 이름 fr71_removing_semantics_restores_the_defaults).
 6. macOS에서 `Tab`, `Button`, `Heading` 노드가 윈도 아래 접근성 요소로 보이고 `AXPress`가 `click`을 부릅니다. 사람 손으로 확인하는 항목입니다(System Events의 `UI elements of group 1 of window 1`로 열거합니다).
 7. `focus` 동작 비트를 가진 노드는 접근성 트리에 포커스 동작을 내보내고, 그 동작을 부르면 같은 노드에 `RequestFocus`를 보낸 것과 똑같이 포커스가 옮겨 가며 같은 `FocusGained`·`FocusLost` 이벤트가 같은 순서로 갑니다. 동작 비트가 없는 노드는 포커스 동작을 내보내지 않습니다()(시험 이름 fr71_focus_action_moves_focus_like_a_host_focus_request, fr71_focus_action_is_not_offered_unless_the_host_asked).
-8. [leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md) **컨테이너 역할(#838).** 컨테이너 역할(Menu, List, Group, TabList, Tree, Navigation)을 가진 노드는 자식을 하나로 합치지 않고 각 자식을 따로 접근 가능한 노드로 남기며(순회 그룹), 목록형(Menu, List, TabList, Tree)은 자식 수를 담은 컬렉션 정보를 낸다. 플랫폼 역할 매핑이 있는 창(macOS GraalVM, Windows, Linux)에서는 메뉴·목록·그룹 역할로 읽힌다 (fr71_a_container_role_keeps_its_children_as_separate_nodes). Kotlin/Native macOS 창도 같은 역할로 읽힌다(nfr8_declared_semantics_roles_reach_macos_ax_tree).
+8. [leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md) **컨테이너 역할(#838).** 컨테이너 역할(Menu, List, Group, TabList, Tree, Navigation)을 가진 노드는 자식을 하나로 합치지 않고 각 자식을 따로 접근 가능한 노드로 남기며(순회 그룹), 목록형(Menu, List, TabList, Tree)은 자식 수를 담은 컬렉션 정보를 낸다. 플랫폼 역할 매핑이 있는 창(Windows, Linux)에서는 메뉴·목록·그룹 역할로 읽힌다 (fr71_a_container_role_keeps_its_children_as_separate_nodes). macOS 창도 같은 역할로 읽힌다(nfr8_declared_semantics_roles_reach_macos_ax_tree).
 9. [leader, 2026-11-23] **모달은 뒤의 노드를 접근성 트리에서 뺍니다(#938).**
    - **무엇이 모달인가.** 열린 `Dialog`와 `Sheet`는 표현 방식과 상관없이 모달입니다. 다른 노드는 `Semantics` 수정자의 상태 비트 `modal`(비트 14, `1 << 14`)로 모달이 되고, 와이어에서 모달을 알아보는 길은 이 비트 하나입니다. 이 비트를 가진 `Popover`는 열려 있는 동안 모달이고, 그 밖의 노드는 트리에 있고 `hidden`이 아닌 동안 모달입니다. Host API는 `Modifier::modal(bool)`과 `SemanticsState::modal`입니다. 비트는 추가 전용이고 `SEMANTICS_STATE_MASK`가 넓어지므로 스키마 해시가 움직입니다. 모르는 비트가 `ProtocolError`라는 기준 4는 비트 15부터 적용됩니다.
    - **"뒤"의 뜻.** 모달이 하나라도 열려 있으면 가장 나중에 열린 모달 하나만 노출됩니다. 그 모달의 하위 트리에 있지 않은 모든 노드는 접근성 트리에서 빠집니다. 앱 바, 탐색, 페이지의 다른 노드, 그보다 먼저 열린 `Dialog`, `Sheet`, `Popover`가 모두 여기에 듭니다. 모달 안에서 연 `Popover`처럼 그 모달보다 나중에 열린 비모달 오버레이는 남습니다. 모달이 닫히거나 비트가 꺼지면 빠졌던 노드가 다시 들어오고, 겹친 모달이면 그 아래 모달이 다시 맨 위가 됩니다. 일시 메시지(21.4, 노드가 아님)와 Renderer가 그리는 창 단추(닫기, 최소화, 최대화)는 창의 것이라 이 규칙 밖이며 그대로 남습니다.
@@ -5602,14 +5597,14 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
     - **Host API.** `Modifier::role(Role::ComboBox)`, `Role::ListBox`, `Role::Option`, 그리고 `Modifier::active_descendant(&FocusHandle)`입니다. 선택지 위젯에 `focus_handle`로 묶은 손잡이를 넘기면 그 손잡이가 수정자를 만드는 때에 묶여 있는 노드의 id가 나갑니다. 아직 아무 노드에도 묶이지 않은 손잡이는 아무것도 보내지 않습니다. dioxus-compose처럼 노드 id를 직접 아는 쪽은 `active_descendant` 속성을 정수로 씁니다.
     - **Renderer, 모든 플랫폼 공통.** Compose의 `Role`에는 세 역할의 대응이 없으므로 1단계의 규칙대로 `stateDescription`에 역할 이름(`combobox`, `listbox`, `option`)을 싣습니다. `ListBox`는 기준 8의 컨테이너 역할입니다(순회 그룹, 자식 수를 담은 컬렉션 정보). Compose 의미 트리에는 `aria-activedescendant`에 해당하는 관계 속성이 없습니다. 그래서 Renderer는 가리키는 선택지의 이름(그 노드의 `AccessibleName`, 없으면 그 노드와 자손의 `Text`)을 콤보박스의 `stateDescription` 끝에 덧붙입니다. TalkBack에는 상태 설명으로, iOS VoiceOver에는 요소의 값으로 갑니다. 이 두 곳에는 관계 자체가 노출되지 않습니다.
     - **데스크톱 창 공통.** [leader 승인] (darkpyonix leader, 2026-12-26, #942) Renderer는 콤보박스가 가리키는 선택지를 접근성 요소의 id로 창에 넘깁니다. 편집할 수 있는 콤보박스도 같습니다. Windows, Linux, macOS 브리지는 이 id로 선택지를 찾고, 콤보박스의 값과 선택지의 이름을 비교하지 않습니다. 편집할 수 있는 콤보박스의 값은 입력한 글자라서 어느 선택지의 이름과도 같지 않을 수 있기 때문입니다. 창에 넘긴 요소 가운데 그 id의 선택지가 없으면 가리키는 선택지가 없습니다.
-    - **macOS 창.** `ComboBox`는 `ElementRole.COMBO_BOX`(AXComboBox), `ListBox`는 `LIST`, `Option`은 `LIST_ITEM`으로 나갑니다(GraalVM 창과 Kotlin/Native 창의 역할 훅 모두). 창이 역할을 제 말로 하므로 GraalVM 창은 값에서 역할 이름을 빼고, 편집할 수 없는 콤보박스에서는 가리키는 선택지의 이름만 값으로 냅니다. 편집할 수 있는 콤보박스(`TextField`)의 값은 입력한 글자이므로, 값으로는 선택지의 이름이 나가지 않습니다. 두 창 모두 `ListBox`의 `AXSelectedChildren`으로 가리키는 선택지를, 콤보박스의 `AXLinkedUIElements`로 그 `ListBox`를 냅니다.
+    - **macOS 창.** `ComboBox`는 `ElementRole.COMBO_BOX`(AXComboBox), `ListBox`는 `LIST`, `Option`은 `LIST_ITEM`으로 나갑니다. 편집할 수 없는 콤보박스에서는 가리키는 선택지의 이름만 값으로 냅니다. 편집할 수 있는 콤보박스(`TextField`)의 값은 입력한 글자이므로, 값으로는 선택지의 이름이 나가지 않습니다. 창은 `ListBox`의 `AXSelectedChildren`으로 가리키는 선택지를, 콤보박스의 `AXLinkedUIElements`로 그 `ListBox`를 냅니다.
     - **Windows, Linux, 웹.** 포커스가 콤보박스에 있는 채로 가리키는 선택지가 바뀌면, Windows 창은 새 선택지에 UIA `SelectionItem_ElementSelected`를, Linux 창은 콤보박스에서 AT-SPI `active-descendant-changed`를 보냅니다. 웹은 `role="combobox"`와 `aria-activedescendant`를 냅니다.
     - **위젯.** 지금 이 역할과 속성을 스스로 쓰는 위젯은 없습니다. `Dropdown`은 Compose의 `Role.DropdownList`를 그대로 쓰고, 제안 목록을 가진 `TextField`는 없습니다. 이 기준은 어휘와 그 매핑을 정하고, 앱(예: Ember의 모델 선택기)과 dioxus-compose의 `role`, `aria-activedescendant`가 수정자와 속성으로 씁니다.
     - 수용 기준(자동):
       1. 세 역할이 20, 21, 22로 왕복하고 스키마가 역할 22개를 나열합니다(`fr71_combobox_listbox_option_roles_round_trip`, `fr71_every_new_role_round_trips_and_is_exposed`).
       2. `Modifier::active_descendant`가 묶인 손잡이 노드의 id를 `ActiveDescendant`로 보내고, 묶이지 않은 손잡이는 보내지 않습니다(`fr71_active_descendant_sends_the_option_node_id`).
       3. 세 역할의 노드가 역할 이름을 담은 상태 설명을 갖고, `ListBox`는 자식 수를 담은 컬렉션 정보를 냅니다(`fr71_combobox_listbox_and_option_reach_the_accessibility_node`). macOS 창의 역할 매핑은 `fr71_platform_role_every_role_compose_cannot_name_has_the_platforms_own`이 확인합니다.
-      4. `ActiveDescendant`가 가리키는 선택지의 이름이 콤보박스의 상태 설명 끝에 붙고 편집할 수 없는 콤보박스에서는 GraalVM macOS 창의 값으로 나가며, 선택지가 바뀌면 따라 바뀌고, 없는 id는 아무것도 붙이지 않습니다(`fr71_active_descendant_names_the_active_option`).
+      4. `ActiveDescendant`가 가리키는 선택지의 이름이 콤보박스의 상태 설명 끝에 붙고 편집할 수 없는 콤보박스에서는 macOS 창의 값으로 나가며, 선택지가 바뀌면 따라 바뀌고, 없는 id는 아무것도 붙이지 않습니다(`fr71_active_descendant_names_the_active_option`).
       5. 입력한 글자가 어느 선택지의 이름과도 다른 편집할 수 있는 콤보박스에서도, 창에 넘긴 콤보박스 요소가 가리키는 선택지의 id를 담습니다. 선택지가 바뀌면 id도 바뀌고, 없는 노드를 가리키면 id가 없습니다(`fr71_an_editable_combobox_hands_the_window_the_active_option_id`).
     - 사람 손으로 확인하는 항목: 콤보박스에 포커스를 둔 채 화살표로 가리키는 선택지를 바꾸면 VoiceOver(macOS, iOS), TalkBack, Narrator가 새 선택지의 이름을 읽는지 확인합니다.
 11. [leader 승인] (darkpyonix leader, 2026-11-27, #1092, #1093) **창이 플랫폼에 넘기는 요소의 네 규칙.** Ember 편집기 창의 macOS 실측(darkpyonix-ember#302)에서 나온 것으로, 데스크톱 창 세 곳(macOS, Windows, Linux)이 같은 요소 목록(`AppKitAccessibility.kt`의 `describe`)을 읽으므로 모두에 적용된다.
@@ -5696,7 +5691,7 @@ Host API는 `ctx.show_file_dialog(FileDialog::open_files().title("...").filter("
 | Web | File System Access API(`showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`). 없으면 `<input type=file>`과 내려받기 | 72.9 |
 
 - **구현은 단계로 나눕니다.** 1단계는 공통(스키마, codegen, Fake 시험, Kotlin 해석기)과 macOS, 2단계는 Windows, 3단계는 Linux 포털(X11 한정, GTK 폴백)입니다. 아직 구현되지 않은 플랫폼의 Renderer는 요청마다 즉시 `Unavailable`을 돌려줍니다. 지원하지 않는 플랫폼은 `Unavailable`이라는 규칙의 같은 경로입니다.
-- **1단계가 들어간 지금의 상태(이슈 #483)**: macOS의 Kotlin/Native Renderer가 소유한 창에 시트를 띄웁니다(포크 `MacosFileDialogs`, `WINDOW_REVISION` e3088cc). Windows, Linux, iOS, Android, Web의 Renderer와 GraalVM 네이티브 이미지 Renderer는 모든 요청에 `Unavailable` 하나를 돌려줍니다. Windows는 2단계, Linux는 3단계에서 바뀌고, Web은 72.9가 들어오면 바뀝니다.
+- **1단계가 들어간 지금의 상태(이슈 #483)**: macOS의 Kotlin/Native Renderer가 소유한 창에 시트를 띄웁니다(포크 `MacosFileDialogs`, `WINDOW_REVISION` e3088cc). Windows, Linux, iOS, Android, Web의 Renderer는 모든 요청에 `Unavailable` 하나를 돌려줍니다. Windows는 2단계, Linux는 3단계에서 바뀌고, Web은 72.9가 들어오면 바뀝니다.
 - 처음 이 표의 대상은 **데스크톱 셋**이었고, 모바일과 Web은 이슈 #483이 뺐습니다. **Web은 72.9로 더합니다**(소유자 지시 2026-11-13,). 모바일은 그대로 빠져 있습니다. 그 플랫폼에서도 Host 코드는 갈라지지 않습니다. 같은 요청이 `Unavailable`을 받습니다(FR-27, FR-36의 `Unsupported`와 같은 규칙).
 - **플랫폼 대화상자 코드는 Compose 포크(`thisisthepy/compose-multiplatform-core-extended`)에 있고, 이 저장소는 Renderer가 그 호출을 부르는 접착과 명령·이벤트 해석만 가집니다**(19.8, INTENT D19). 포크가 하는 일은 창 핸들을 받아 대화상자를 띄우고 결과를 콜백으로 돌려주는 것까지입니다.
 - Linux의 포털은 샌드박스(Flatpak, Snap)에서 앱이 접근할 수 있는 경로를 돌려줍니다. 포털이 문서 포털의 경로(`/run/user/<uid>/doc/...`)를 돌려주면 그것이 `paths`에 그대로 담깁니다.
@@ -6372,7 +6367,7 @@ ScrollColumn(
 - **포커스: 이벤트 `NativeViewFocus`(이벤트 태그 62)와 명령 `FocusNativeView`(명령 태그 38).** 이벤트는 머리 16바이트 뒤에 `focused: u32@16`가 오는 24바이트입니다(나머지는 0). 핸들러 속성 `OnNativeViewFocus`(속성 태그 191)가 붙은 노드만 보냅니다. 뷰 안을 누르면 플랫폼이 그 뷰에 키보드 포커스를 줍니다. 그러면 Renderer는 Compose의 포커스를 거두어(어느 필드에도 캐럿이 남지 않게) `focused=1`을 보냅니다. 명령 `FocusNativeView`는 16바이트 고정 레코드(`tag=38, len=16`)이며 머리 4바이트 뒤에 `node_id: u32@4`, `focus: u32@8`, `reserved: u32@12`(0)가 오고, `focus=1`이면 `focus(id)`, `0`이면 `focusScene()`입니다. 포커스를 가진 뷰가 숨거나 떼어지거나 노드가 지워지면 포커스는 Compose로 돌아가고 `focused=0`이 옵니다. 창이 비활성화되면 `focused=0`, 다시 활성화되어 그 뷰가 다시 포커스를 받으면 `focused=1`입니다. FR-65의 `RequestFocus`가 Compose 노드에 포커스를 주면 뷰는 포커스를 잃고 `focused=0`이 옵니다.
 - **입력.** 보이는 영역 안의 포인터, 스크롤, 끌어 놓기, 커서 모양은 뷰의 것입니다. Compose 장면은 거기서 아무것도 받지 않고, FR-27의 파일 놓기도 영역 밖에서만 받습니다. 포인터가 장면에서 뷰로 들어가면 장면이 hover하던 노드는 포인터가 나간 것으로 처리됩니다(FR-46의 `Exit`). 돌아오면 다시 들어온 것으로 처리됩니다. 구멍 안의 입력은 장면의 것입니다. 키와 IME는 키보드 포커스를 가진 쪽이 받습니다. macOS 메뉴 막대의 키(`performKeyEquivalent`)는 뷰가 포커스를 가져도 지금처럼 앱 메뉴에 갑니다. 그 밖에 앱 단축키를 뷰에서 앱으로 넘기는 일은 뷰를 만든 쪽이 합니다(웹뷰 크레이트는 페이지가 처리하지 않은 keydown을 넘깁니다). 이 위젯은 키를 가로채지 않습니다.
 - **여러 개.** 한 창에 `NativeView`를 몇 개든 둘 수 있습니다. 서로 겹치면 나중에 붙인 뷰가 위입니다. 나중에 순서를 바꾸는 명령은 없습니다. 플랫폼 뷰를 다시 넣으면 키 포커스를 잃기 때문입니다.
-- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 냈고, 렌더러의 GraalVM 창 셋(macOS, Windows, Linux)이 그 슬롯을 `GraalNativeViewWindow`로 잇습니다(`GraalNativeViewWindowTest`, 실제 macOS 창은 포크의 `appkit_native_views_test.m`, 포크 CI 51993889740). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)도 같은 와이어를 씁니다(#932). Web의 자리는 아래 "Web 자리"가 정합니다.
+- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)도 같은 와이어를 씁니다(#932). Web의 자리는 아래 "Web 자리"가 정합니다.
 - **Web 자리(`Agreed`, [owner, 2026-12-04], [leader, 2026-12-04]).** 웹 대상에서는 Renderer(Kotlin/Wasm)가 Compose 캔버스 위에 덮개 요소 하나(`position: fixed`, 페이지 전체, `pointer-events: none`)를 두고, 그 안에 뷰마다 담는 요소 하나를 둔다. 와이어는 데스크톱과 같다. 새 태그는 없고 `NativeParentKind`에 값 하나가 더해진다.
   - **부모 핸들.** `NativeViewParent`의 `kind`는 새 값 `Dom = 6`이고, `handle`은 덮개 요소의 번호 1이다. `scale`은 `window.devicePixelRatio`다.
   - **핸들은 요소 등록부의 번호다.** 페이지 전역의 등록부 `globalThis.__composeRustNativeViews`(번호에서 `HTMLElement`로 가는 `Map`)에 Host가 자기 요소를 넣고 받은 번호(2 이상)를 `AttachNativeView`의 `handle`로 보낸다. 번호 1은 덮개 요소의 것이다. Host는 Rust API `ui::web::register_element(&HtmlElement) -> NativeHandle`과 `ui::web::unregister_element(NativeHandle)`로 등록한다. 이것은 Host가 자기 DOM 바인딩으로 하는 일이고 경계 호출이 아니다. 이 두 함수는 `web-sys`를 쓰고, `web-sys`는 기능 `web-dom` 아래의 선택 의존성이며 wasm32에서만 들어간다. `webview`는 `web-dom`을 켜므로, `WebView` 없이 `NativeView`에 자기 DOM 요소를 넣는 앱은 `web-dom`만 켜면 된다. 경계 호출 길에는 JS가 없다(PR-6). 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다.
@@ -6437,12 +6432,12 @@ ScrollColumn(
 
 ### FR-82 HiDPI 선명도: 장치 픽셀로 그리고, 배율이 바뀌면 새 배율로 다시 그립니다 (`Agreed`, [leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md), 이슈 #18)
 
-> **1.0 작업(소유자, 2026-11-21).** 아래 "2026-11-13 당시 코드와의 차이"에 적은 빈자리(macOS 두 창의 배율 변경 알림, macOS GraalVM 창의 밀도, Linux의 두 창)와 캡처 시험(기준 1에서 8)은 1.0에 들어갑니다. 창 쪽 빈자리는 모두 채워졌고(기준 9 아래의 "여섯 창 경로 현황"), 남은 것은 기준 9의 손 확인입니다(이슈 #18).
+> **1.0 작업(소유자, 2026-11-21).** 아래 "2026-11-13 당시 코드와의 차이"에 적은 빈자리(macOS 창의 배율 변경 알림, Linux 창의 배율)와 캡처 시험(기준 1에서 8)은 1.0에 들어갑니다. 창 쪽 빈자리는 모두 채워졌고(기준 9 아래의 "세 창 경로 현황"), 남은 것은 기준 9의 손 확인입니다(이슈 #18).
 
 소유자 보고(2026-09-23/24): Windows에서 주 모니터 200%, 보조 모니터 125% 둘 다 흐릿하고, macOS에서는 둥근 도형이 계단처럼 보입니다. 지금 SPEC에서 DPI를 다루는 것은 Windows 매니페스트(FR-22.6의 13번), 안전 영역이 DPI를 반영하는 것(FR-19), 밀도 보고(FR-43.1)뿐이고, 화면에 나온 픽셀이 선명한지는 어느 항목도 정하지 않습니다. 이 항목이 그것을 정합니다. 창 코드는 포크 소관이므로(FR-19.8, INTENT D19) 창 쪽 수정은 포크의 커밋으로 들어가고, 이 저장소는 렌더러의 연결부와 검사를 가집니다.
 
 - **배율 `s`**는 장치 픽셀 ÷ dp입니다. Windows는 창이 있는 모니터의 DPI ÷ 96(100% = 1.0, 125% = 1.25, 150% = 1.5, 200% = 2.0), macOS는 창의 `backingScaleFactor`, Linux(X11)는 `Xft.dpi` ÷ 96이고 값이 없으면 1.0입니다. 장면의 밀도는 `s × k`이며 `k`는 FR-43의 확대 배율입니다.
-- **적용 범위**는 데스크톱 창 여섯 경로입니다: Windows, macOS, Linux 각각의 Kotlin/Native 창과 GraalVM 창.
+- **적용 범위**는 데스크톱 창 셋입니다: Windows, macOS, Linux의 Kotlin/Native 창.
 
 **선명하다는 것은 아래 넷이 모두 참이라는 뜻입니다.**
 
@@ -6455,10 +6450,9 @@ ScrollColumn(
 
 **시험 장면.** 흰 바탕에 (가) x = 10dp에서 시작하는 폭 1dp의 검은 세로 막대, (나) y = 10dp에서 시작하는 높이 1dp의 검은 가로 막대, (다) 지름 40dp의 검은 원, (라) 반지름 12dp로 둥글게 자른 검은 사각형, (마) 16sp 검은 글자 "Hg"를 둡니다. 막대는 dp 정수 좌표에 있으므로 정수 배율에서 경계가 장치 픽셀 경계에 떨어집니다. 렌더러의 진단 장면으로 두며, 앱 API는 늘지 않습니다.
 
-**2026-11-13 당시 코드와의 차이(그날의 코드 조사 기록).** 아래 빈자리는 그 뒤에 모두 채워졌습니다. Windows의 두 창은 1번에서 3번까지를 코드상 갖추고 있습니다. 보고 당시의 Windows 창은 AWT 창이었고(19.6의 2026-09-24 기록), 툴킷 없는 창은 2026-09-25, 매니페스트는 2026-10-03에 들어왔으므로 보고된 흐림은 DPI를 모르는 프로세스를 Windows가 늘려 그린 것으로 보이지만, 실제 화면에서 다시 확인하지 않았습니다. 다음은 그때 없던 것입니다(모두 이슈 #18).
-- macOS의 두 창 모두 백킹 배율이 바뀌었다는 알림을 듣지 않아, 다른 배율의 화면으로 옮긴 뒤 다음 프레임이 요청될 때까지 이전 프레임이 늘려져 보입니다(포크).
-- macOS GraalVM 창은 drawable의 배율을 크기가 바뀔 때만 고치고(포크), 장면의 밀도를 창을 만들 때 한 번만 정합니다(이 저장소 `AppKitWindow.kt`).
-- Linux Kotlin/Native 창은 배율이 언제나 1.0이고, Linux GraalVM 창은 `Xft.dpi`를 시작할 때 한 번만 읽습니다(포크).
+**2026-11-13 당시 코드와의 차이(그날의 코드 조사 기록).** 아래 빈자리는 그 뒤에 모두 채워졌습니다. Windows 창은 1번에서 3번까지를 코드상 갖추고 있습니다. 보고 당시의 Windows 창은 AWT 창이었고(19.6의 2026-09-24 기록), 툴킷 없는 창은 2026-09-25, 매니페스트는 2026-10-03에 들어왔으므로 보고된 흐림은 DPI를 모르는 프로세스를 Windows가 늘려 그린 것으로 보이지만, 실제 화면에서 다시 확인하지 않았습니다. 다음은 그때 없던 것입니다(모두 이슈 #18).
+- macOS 창은 백킹 배율이 바뀌었다는 알림을 듣지 않아, 다른 배율의 화면으로 옮긴 뒤 다음 프레임이 요청될 때까지 이전 프레임이 늘려져 보입니다(포크).
+- Linux 창은 배율이 언제나 1.0입니다(포크).
 
 수용 기준. 시험 이름 뒤에 그 기준을 어디서 확인하는지 적습니다. CI의 Windows는 `windows-latest`에서 WARP로 그립니다. 장치를 만들 수 있는 그래픽 카드가 없으면 창이 스스로 WARP를 고릅니다. 그리고 배율은 `.github/scripts/set-display-scale.c`로 바꿉니다. CI의 Linux는 Xvfb에 `xrdb`로 `Xft.dpi`를 정합니다.
 
@@ -6471,14 +6465,11 @@ ScrollColumn(
 7. **Windows 프로세스의 DPI 인식.** 매니페스트를 품은 앱과 `windows-manifest` 기능을 끈 앱 모두에서, 첫 창이 만들어질 때 그 창의 DPI 인식 문맥이 per-monitor v2이고(`GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd))`가 `DPI_AWARENESS_PER_MONITOR_AWARE`이고 `AreDpiAwarenessContextsEqual`로 v2와 같음), 200%에서 `GetDpiForWindow`가 192입니다(fr82_windows_process_is_per_monitor_v2_before_the_first_window). CI: Windows.
 8. **macOS 2배.** macOS 러너의 가상 디스플레이가 HiDPI 모드(`kCGDisplayShowDuplicateLowResolutionModes`로 받은 `CGDisplayCopyAllDisplayModes` 가운데 픽셀 폭이 점 폭의 두 배인 모드)를 주면, 공개 API `CGConfigureDisplayWithDisplayMode`로 1배와 2배를 오가며 기준 1, 2, 3, 5와 기준 6의 macOS판(1배에서 2배로, 2배에서 1배로)을 CI에서 확인합니다(fr82_macos_scales_one_and_two). 러너가 그런 모드를 주지 않으면 이 기준은 손 확인이고, CI 로그가 받은 배율을 적습니다. 어느 쪽인지는 구현의 첫 단계에서 러너로 확인해 보고합니다. **확인 결과(2026-12-26, CI 실행 51820927794, 작업 160207675899): 러너의 화면은 1024x768 1배이고, 모드 12개 가운데 HiDPI 모드가 없습니다. 그래서 이 기준은 손 확인이며 기준 9의 (나)와 함께 봅니다.**
 9. **실제 화면에서의 손 확인.** 자동화할 수 없습니다. CI 러너에는 가상 모니터가 하나뿐이라 모니터 사이를 옮기는 일과 실제 패널에서의 모습은 사람이 봅니다. (가) Windows: 200% 주 모니터와 125% 보조 모니터가 있는 기기에서 창을 끌어 두 모니터를 오가고, 양쪽에서 시험 장면과 샘플이 선명하며, 옮긴 뒤 입력 없이도 새 배율로 다시 그려집니다. (나) macOS: Retina 내장 화면과 1배 외장 모니터를 오가며 같은 것을 봅니다. 둥근 도형의 가장자리가 계단이 아닙니다. (다) 각 배율의 스크린숏을 기록합니다(FR-19.8의 2번과 같은 방식). 사람이 확인한 날짜와 기기를 이 항목에 적습니다(fr82_hand_check_on_real_displays, 수동).
-10. 기준 1에서 7이 여섯 창 경로 모두에서 통과합니다. 경로 하나를 이 기준에서 빼는 것(예: 그 플랫폼에 GraalVM 창을 더는 내놓지 않는 경우)은 소유자가 정하고 이 항목에 적습니다.
-    - **여섯 창 경로 현황 (2026-11-22)**:
+10. 기준 1에서 7이 세 창 모두에서 통과합니다. 창 하나를 이 기준에서 빼는 것은 소유자가 정하고 이 항목에 적습니다.
+    - **세 창 경로 현황 (2026-11-22)**:
       1. Windows Kotlin/Native (`renderer/windows`, `Win32Window.kt` + 포크 `win32_dpi.h` #243): 기준 1-7을 PR #726 CI(`fr82_*`)에서 검증.
-      2. Windows GraalVM (`renderer/desktop/src/Win32Window.kt`): 동일한 `win32_window.c` / `win32_dpi.h` 경유, per-monitor v2 및 `WM_DPICHANGED` 반영.
-      3. Linux Kotlin/Native (`renderer/linux/src/LinuxWindow.kt`): `Xft.dpi` 변경 시 즉시 재그리기, 기준 1-6을 PR #726 CI(`fr82_*`)에서 검증.
-      4. Linux GraalVM (`renderer/desktop/src/LinuxWindow.kt` + 포크 `1.11.1-ext.4` X11 창): 동일한 `Xft.dpi` 배율 추적 경로 사용.
-      5. macOS Kotlin/Native (`renderer/macos` + 포크 `MacosWindow.kt`): 백킹 배율 변경 알림(`viewDidChangeBackingProperties` / `backingChanged()`, 포크 커밋 `fb10df02c0a`, `WINDOW_REVISION=98002181`에 포함)으로 즉시 재그리기, 실제 다중 모니터 손 확인은 darkpyonix#141에 남깁니다.
-      6. macOS GraalVM (`renderer/desktop/src/AppKitWindow.kt` + 포크 `appkit_window.m`): `WindowBackingScale`로 매 프레임 및 크기/배율 변경을 추적(`WindowBackingScaleTest`), 포크 `appkit_window.m`의 `viewDidChangeBackingProperties`(`fb10df02c0a`)가 즉시 `contentsScale`/`drawableSize`를 갱신하고 재그리기를 요청합니다. 제외된 경로는 없습니다.
+      2. Linux Kotlin/Native (`renderer/linux/src/LinuxWindow.kt`): `Xft.dpi` 변경 시 즉시 재그리기, 기준 1-6을 PR #726 CI(`fr82_*`)에서 검증.
+      3. macOS Kotlin/Native (`renderer/macos` + 포크 `MacosWindow.kt`): 백킹 배율 변경 알림(`viewDidChangeBackingProperties` / `backingChanged()`, 포크 커밋 `fb10df02c0a`, `WINDOW_REVISION=98002181`에 포함)으로 즉시 재그리기, 실제 다중 모니터 손 확인은 darkpyonix#141에 남깁니다.
 
 ### FR-55 누를 수 있는 컨테이너 (`Agreed`, 이슈 #372)
 
@@ -7034,7 +7025,7 @@ Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
 기준을 2026-09-22에 적었습니다. 이 항목은 기능이 아니라 구조에 관한 금지("큐를 두지 않는다")여서, 그것을 지키는 테스트들은 다른 요구사항의 이름을 달고 있습니다. 여기에 인용해 두는 편이, 테스트 수를 세다가 0을 보고 미구현으로 읽는 것보다 낫습니다.
 
 ### PR-2 경계 표면 (`Done`)
-경계는 primitive, 포인터, 길이만 씁니다(GraalVM `@CEntryPoint` 제약). 함수는 호출 방향에 중립적인 **논리 연산**으로 정의하고, 플랫폼별 심은 코드젠(FR-7)이 생성합니다. 사람이 JNI나 cinterop 코드를 직접 쓰지 않습니다.
+경계는 primitive, 포인터, 길이만 씁니다. 함수는 호출 방향에 중립적인 **논리 연산**으로 정의하고, 플랫폼별 심은 코드젠(FR-7)이 생성합니다. 사람이 JNI나 cinterop 코드를 직접 쓰지 않습니다.
 
 C 심볼은 Rust 쪽 관례(snake_case, 크레이트 이름 접두사)를 따릅니다. Kotlin 쪽 선언은 코드젠이 Compose 관례에 맞춰 생성합니다. 명명 규칙 전체는 PR-7에 있습니다.
 
@@ -7068,13 +7059,12 @@ int32_t compose_rust_renderer_draw_offscreen(const uint8_t* batch, uint32_t batc
   - `LoopMode::Renderer`: Desktop, iOS. Rust `main`에서 `dioxus_compose::launch(app)`가 `compose_rust_renderer_run`을 호출합니다.
   - `LoopMode::Platform`: Android, Web. 플랫폼이 루프를 소유하고, Renderer가 먼저 `compose_rust_host_init`을 호출합니다.
   - 사용자 코드는 `fn app() -> Element`뿐이라 두 모드에서 동일합니다.
-- GraalVM에서는 진입점마다 `IsolateThread*`가 붙습니다. 코드젠이 이를 숨깁니다. isolate는 프로세스당 1개입니다.
 - `dispatch_event`와 `render_frame`이 반환한 배치는 Renderer가 **같은 호출 스택 안에서** 적용하고 즉시 `release_batch`합니다. 배치를 쌓아 두는 큐는 없습니다.
 - 배치 하나는 단일 스냅샷 트랜잭션(`Snapshot.withMutableSnapshot`)으로 적용합니다. 중간 상태가 화면에 그려져서는 안 됩니다.
 
 **검증 (2026-09-21, macOS arm64 + iOS 시뮬레이터)**
 
-데스크톱용 C 스모크 호스트(`desktop/c/smoke_host.c`)를 **한 글자도 고치지 않고** iOS 정적 아카이브에 링크해 실행했습니다. 같은 `main`, 같은 다섯 개 `compose_rust_host_*` 함수가 GraalVM native-image 공유 라이브러리와 Kotlin/Native 아카이브 양쪽에 그대로 붙습니다. 경계 표면이 두 런타임에서 하나라는 근거입니다.
+데스크톱용 C 스모크 호스트(`desktop/c/smoke_host.c`)를 **한 글자도 고치지 않고** iOS 정적 아카이브에 링크해 실행했습니다. 같은 `main`, 같은 다섯 개 `compose_rust_host_*` 함수가 iOS의 Kotlin/Native 아카이브에 그대로 붙습니다. 경계 표면이 데스크톱과 iOS에서 하나라는 근거입니다.
 
 ```
 compose_rust_host_init: 180 bytes, 8 records
@@ -7083,7 +7073,7 @@ compose_rust_host_dispatch_event: click 1
 
 - 핸드셰이크와 초기 배치(180바이트, 8레코드)가 양쪽에서 바이트 단위로 동일합니다.
 - 시뮬레이터에서 버튼을 탭하면 `dispatch_event`가 Rust 핸들러까지 도달합니다. `simctl`에 탭 명령이 없어 이 확인은 자동화되지 않습니다. `ios-smoke-test.sh --await-click`으로 사람이 실행합니다. CI는 이 플래그 없이 기동과 렌더링까지만 증명합니다.
-- iOS에는 isolate가 없어 `@CName`이 공개 심볼을 Kotlin 함수에 직접 붙입니다. isolate 심이 하던 나머지 역할은 Kotlin/Native 런타임과 `NSThread.isMainThread` 검사가 대신합니다.
+- `@CName`이 공개 심볼을 Kotlin 함수에 직접 붙입니다. 런타임 준비는 Kotlin/Native가 하고, 메인 스레드인지는 `NSThread.isMainThread`로 검사합니다.
 - Web은 검증되었습니다(PR-6의 검증 절). 같은 다섯 개 논리 연산이 브라우저에서도 그대로 서고, 초기 배치와 클릭 왕복이 공유 메모리 위에서 돕니다. **Android는 2026-09-22 API 36 에뮬레이터에서 확인했습니다.** 같은 다섯 연산이 생성된 JNI 심을 통해 서고, 화면이 그려지며, 워커의 프레임 요청이 경계를 넘어옵니다. 호출당 비용도 그 자리에서 쟀습니다(PR-5의 수용 기준 1).
 
 ### PR-2.1 측정 호출 (`Agreed`, 진행 중, 이슈 #106)
@@ -7155,7 +7145,7 @@ compose_rust_host_dispatch_event: click 1
 
 **Rust 쪽 API.** 사용자 코드는 경계 함수를 직접 부르지 않습니다(PR-3). 어댑터와 compose-rust 런타임은 `compose_rust::measure`의 안전한 API로 부릅니다. 이 API는 Host의 프레임 작업 안에서만 측정기를 내주고, 그 밖에서는 `Err`를 돌려줍니다.
 
-**플랫폼.** desktop(K/N과 native-image), iOS, Android, Web 모두 같은 논리 연산입니다. 심은 codegen이 만듭니다.
+**플랫폼.** desktop, iOS, Android, Web 모두 같은 논리 연산입니다. 심은 codegen이 만듭니다.
 - Web(PR-6): 요청과 결과 버퍼가 공유 `WebAssembly.Memory` 안에 있고, Kotlin이 그 자리에서 읽고 씁니다.
 - Android: 생성된 JNI 심이 UI 스레드에 이미 붙어 있는 `JNIEnv`로 부르고, 버퍼는 direct `ByteBuffer`로 감쌉니다. 복사하지 않습니다.
 - 스키마 해시가 바뀝니다.
@@ -7224,8 +7214,7 @@ compose_rust_host_dispatch_event: click 1
   - postcard, bincode, FlatBuffers는 쓰지 않습니다. 레코드 레이아웃과 접근자는 FR-7 코드젠이 생성합니다.
 - **이벤트 태그** (Renderer→Host): 입력 이벤트(FR-3), `TextChanged`/`TextSubmitted`/`FocusLost`(FR-5), `RangeRequested`(FR-8), `Lifecycle(Start|Stop)`, `Resync`, `SaveState`/`RestoreState`(선택), `ProtocolError`
 - **플랫폼별 메모리 접근**
-  - Desktop(GraalVM): `Pointer`로 직접 읽습니다.
-  - iOS(Kotlin/Native): `CPointer`로 읽습니다.
+  - Desktop, iOS(Kotlin/Native): `CPointer`로 읽습니다.
   - Android: `NewDirectByteBuffer`로 arena를 감싸서 읽습니다.
   - Web: 공유 linear memory(PR-6)
 - 수용 기준: 텍스트 하나를 바꾸는 이벤트 처리에서 경계 호출 2회(`dispatch_event`, `release_batch`), 힙 할당은 Compose `String` 생성 1회 이하
@@ -7240,7 +7229,7 @@ compose_rust_host_dispatch_event: click 1
 - 디코드 시간도 같이 재었습니다(NFR-9). JVM 개발 셸, 20만 회 디코드 9번 중 최선값입니다. 키 입력 한 번 크기(19글자) **45ns**(고치기 전 67ns), 4016글자 **638ns**(669ns), ASCII가 없는 텍스트(한글 30글자) **227ns**(118ns).
   - 긴 ASCII가 한때 1156ns까지 올라갔습니다. 플랫폼 디코더에는 벡터화된 ASCII 경로가 있는데 `ByteBuffer.get` 루프에는 없기 때문입니다. 그래서 검증기는 텍스트가 ASCII인 동안 `Long` 하나씩 읽습니다(여덟 바이트에 상위 비트가 하나도 없으면 여덟 글자가 더 볼 것이 없는 글자입니다). ASCII 바이트를 본 뒤에만 들어가므로 ASCII가 없는 텍스트는 시도 비용을 내지 않습니다.
   - ASCII가 없는 텍스트는 여전히 예전보다 느립니다. 검증한 바이트를 `String`이 다시 디코드하기 때문입니다. 문자열 하나에 110ns이고, 그 대가로 프레임마다 모든 문자열의 사본 두 벌이 사라집니다. GC 정지가 프레임을 깨는 쪽이라 이 교환을 택했습니다.
-- 두 기준이 모두 실측으로 충족되어 상태는 `Done`입니다. 할당 수치는 JVM 개발 셸에서 재었고(native image가 컴파일되는 바이트코드와 같은 것), iOS는 같은 생성 파일을 `java.nio` 심으로 컴파일해 같은 디코더를 씁니다.
+- 두 기준이 모두 실측으로 충족되어 상태는 `Done`입니다. 할당 수치는 JVM 개발 셸에서 재었고, 데스크톱 렌더러와 iOS는 같은 생성 파일을 `java.nio` 심으로 컴파일해 같은 디코더를 씁니다.
 
 ### PR-5 Android (`Agreed`)
 - 호스트 관계: Kotlin Activity가 프로세스와 루프를 소유합니다(`LoopMode::Platform`). Rust는 cdylib입니다. VirtualDom은 PR-3에 따라 UI 스레드에서 돕니다.
@@ -7423,18 +7412,12 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 
 ### PR-8 macOS 런타임 요건 (`Done`)
 
-**2026-10-03(INTENT D4, NFR-14): 이 항목은 GraalVM native-image(AWT) 경로의 요건입니다.** 배포되는 macOS 렌더러는 이제 Kotlin/Native 정적 라이브러리이고 `java.home`도 `lib/`도 없습니다. 메인 스레드 요건(`RUN_NOT_MAIN_THREAD`)은 AppKit의 요건이므로 두 경로 모두에 적용됩니다.
+배포되는 macOS 렌더러는 Kotlin/Native 정적 라이브러리입니다(NFR-14). `java.home`도 옆에 둘 `lib/`도 없습니다.
 
-- 빌드 도구는 Liberica NIK 25 Full입니다(INTENT D9-macOS).
-- 배포 레이아웃은 `<root>/lib/` 하나이며 `java.home`은 그 부모입니다. 렌더러는 자기 라이브러리 경로를 dladdr로 얻어 `java.home`, `skiko.library.path`, `skiko.data.path`를 설정합니다.
-- `lib/`에 함께 두는 파일: 렌더러 라이브러리, Skia(`libskiko-macos-<arch>.dylib`), `libjawt.dylib` 포워더, `libawt_lwawt.dylib` 자리 채우기.
-- `compose_rust_renderer_run`은 프로세스 메인 스레드에서 호출해야 합니다. 아니면 `RUN_NOT_MAIN_THREAD`를 반환합니다.
-- 빌드 스크립트는 `lib/static/darwin-*/libawt_lwawt.a`가 없는 설치를 이미지 빌드 시작 전에 거부합니다. 순정 GraalVM과 비 Full NIK을 걸러내기 위한 것입니다.
+- `compose_rust_renderer_run`은 프로세스 메인 스레드에서 호출해야 합니다. AppKit의 요건입니다. 아니면 `RUN_NOT_MAIN_THREAD`를 반환합니다(`scripts/tests/macos-draws-on-main-thread.test.sh`).
 - 수용 기준
-  1. C 호스트가 라이브러리를 링크해 `run`을 호출하면 창이 뜨고, 창을 닫으면 `run`이 0을 반환하며 프로세스가 정상 종료됩니다. **(2026-09-20 통과)**
-     근거: `desktop/c/smoke_host.c`가 `run`의 반환값을 프로세스 종료 코드로 옮기고, `desktop/scripts/smoke-test.sh`가 그 호스트를 링크해 실행합니다. `test-native-renderer.yml`의 macOS 잡이 native-image 빌드 뒤에 이 스크립트를 돌리므로, 창이 뜨지 않거나 `run`이 0이 아닌 값을 돌려주면 잡이 실패합니다.
-  2. 잘못된 툴체인(`GRAALVM_HOME` 미설정/없는 경로/`native-image` 없음/정적 AWT 아카이브 없음)에서 빌드가 즉시 실패하고 조치 방법을 출력합니다. **(2026-09-20 통과)**
-     근거: `scripts/tests/renderer-toolchain.test.sh`가 네 경우를 전부 임시 디렉터리로 재현해 `env.sh`가 1로 끝나고 설치 방법을 출력하는지 확인하고, 올바른 모양의 설치에서는 통과하는지도 함께 확인합니다. `build-native.sh`와 `smoke-test.sh`의 첫 실행문이 `env.sh`를 source하는지도 같은 파일이 봅니다. native-image 툴체인 없이 밀리초 단위로 돌기 때문에 PR마다 도는 `ci.yml`의 `scripts/tests` 루프에 들어 있습니다.
+  1. 렌더러를 링크한 애플리케이션이 `run`을 호출하면 창이 뜨고, 창을 닫으면 `run`이 0을 반환하며 프로세스가 정상 종료됩니다.
+     근거: `desktop/scripts/smoke-test-kn.sh`가 렌더러를 링크한 소비자 앱을 실행해 종료 코드와 시작 보고를 확인합니다. `test-kn-desktop-renderer.yml`이 렌더러 빌드 뒤에 이 스크립트를 돌리므로, 창이 뜨지 않거나 `run`이 0이 아닌 값을 돌려주면 잡이 실패합니다.
 
 ## 5. 비기능 요구사항
 
@@ -7444,7 +7427,7 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 | NFR-2 | 웹뷰는 쓸 때만 | `WebView`(FR-92)와 웹뷰 연결 코드는 Cargo 기능 `webview`(기본 꺼짐)를 켠 앱에만 빌드되고 링크되며, 켠 앱도 웹뷰 라이브러리(WKWebView, WebView2, WebKitGTK)는 첫 `WebView` 노드가 만들어질 때 불러옴(INTENT C1, 소유자 2026-11-27, [leader, 2026-11-29]). 2026-12-04에 옛 NFR-2("코어 웹뷰 불필요")를 이 문장이 한 번에 대신했다([leader, 2026-12-04]). 데스크톱 렌더러 자산은 웹뷰 있음과 없음 두 벌이다(FR-92) | Agreed |
 | NFR-3 | 데스크톱 무게 | 빈 창 < 56MB(OS별 지표는 아래), 배포 용량 < 100MB. 측정 기준과 근거는 §5.2. 한도는 56MB 그대로이고, 지표와 상태는 OS별이다 ([leader, 2026-11-22]). **macOS**: 지표 physical footprint. 충족. Kotlin/Native 렌더러의 값은 35.1~39MB이고 `docs/platforms.md`의 "빈 창 하나가 쓰는 메모리"가 적고 있다. **Windows**: 지표 private working set. 충족. +60초 18.8MiB, +10초 19.9MiB. CI 러너의 WARP(소프트웨어 D3D12) 어댑터에서 잰 값이고 실행 45010220308이 근거다. **Linux**: 지표 PSS. CI에서는 판정하지 않음. Xvfb 위의 Mesa 소프트웨어 GL(llvmpipe)에서 +60초 81.1MiB, +10초 82.3MiB이고 실행 45010220308이 근거다. 소프트웨어 GL이 약 40MiB이고 나머지는 중앙값에서 약 41MiB다. 하드웨어 GPU를 쓰는 Linux의 판독은 소유자 항목이다(DarkPyonix/darkpyonix#141) macOS 창이 5초 동안 새로 그릴 것이 없으면 렌더러는 GPU 캐시와 빈 힙을 한 번 돌려준다. 글자 커서의 깜빡임은 그릴 것으로 세지 않는다 ([leader 승인] (darkpyonix leader, 2026-12-26, #1305)). | Agreed |
 | NFR-4 | 플랫폼 | macOS, Windows, Linux 데스크톱, iOS, Android, Web(wasm). Android와 Web의 경계는 PR-5, PR-6 참조. **2026-09-22 충족으로 적었던 기록**: 같은 샘플을 macOS와 iOS 시뮬레이터와 Android 에뮬레이터와 Chromium에서 띄워 같은 화면이 나오는 것을 확인했고, Linux와 Windows는 CI가 빌드하고 스모크 테스트를 돌립니다. **2026-11-21에 `Done`에서 `Agreed`로 되돌렸습니다([leader, 2026-11-21]).** 이 기록이 스스로 적듯 Linux와 Windows는 빌드와 스모크 테스트까지이고, 같은 화면을 확인한 기록이 없습니다. 또 macOS의 확인은 데스크톱 렌더러가 Kotlin/Native 정적 렌더러로 바뀌기(NFR-14, 2026-10-04) 전의 렌더러로 한 것입니다 | Agreed |
-| NFR-5 | 개발 경험 | Renderer는 JVM 개발 셸에서 hot reload와 `@Preview`로 작업 가능. native-image 빌드는 개발 루프에 필요 없음. 새 머신의 준비 상태를 `scripts/setup-check.sh` 한 번으로 확인 가능 | Agreed |
+| NFR-5 | 개발 경험 | Renderer는 JVM 개발 셸에서 hot reload와 `@Preview`로 작업 가능. Kotlin/Native 렌더러 빌드는 개발 루프에 필요 없음. 새 머신의 준비 상태를 `scripts/setup-check.sh` 한 번으로 확인 가능 | Agreed |
 | NFR-6 | 안정 API만 사용 | `@InternalComposeUiApi`, `@ExperimentalComposeUiApi` 의존을 금지하거나, 쓰더라도 어댑터 한 파일에 격리하고 버전 핀을 둠. **2026-09-22 충족으로 적었던 기록**: 실험 API를 쓰는 파일은 `web/src/main.kt` 하나이고 `@OptIn`이 그 자리에 붙어 있습니다. **2026-11-21에 `Done`에서 `Agreed`로 되돌렸습니다([leader, 2026-11-21]).** 지금 `renderer/desktop/src`에서만 Compose의 실험 또는 내부 API 표시(`@ExperimentalComposeUiApi`, `@ExperimentalTextApi`, `@InternalComposeUiApi`)를 쓰는 파일이 15개이고(2026-11-21에 그 세 이름으로 grep), 어댑터 한 파일에 모여 있지 않습니다. 그래서 2026-09-22의 근거는 더 이상 맞지 않습니다 | Agreed |
 | NFR-7 | 크래시 격리 | 프로토콜 오류로 프로세스가 종료되지 않고 `ProtocolError` 이벤트를 보냄 | Agreed |
 | NFR-8 | 데스크톱 접근성 | 배포 빌드(2026-10-03부터 AWT 없는 Kotlin/Native 정적 렌더러, NFR-14)의 접근성 트리가 플랫폼 접근성 API(macOS `NSAccessibility`, Linux `AT-SPI2`, Windows `UI Automation`)로 역할, 라벨, 값, 상태, 포커스, 부모·자식 계층과 컨트롤 동작(`AXPress` 등)까지 노출되고, 접근성 동작 호출이 Host 사건으로 이어져 화면을 바꿀 것. smoke test의 종료 코드 0은 근거가 되지 않습니다(접근성을 질의하지 않으므로). 규격과 수용 기준은 §7 (#418, #419) | Agreed |
@@ -7476,78 +7459,19 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 - 할당은 횟수 자체보다 **증가하지 않는지**가 기준입니다. Dioxus는 diff와 이벤트 처리 과정에서 내부적으로 할당하며(2026-09-20 측정: 클릭당 99회), 이를 0으로 만들려면 Dioxus를 포크해야 합니다. 이 문장은 Dioxus 경로에 대한 것이고, 2026-10-03부터 compose-rust의 자기 런타임(INTENT D2, FR-39)은 Dioxus의 내부 할당에 묶이지 않습니다. 같은 표의 기준이 두 경로 모두에 적용됩니다. Rust에는 GC가 없어 이 할당이 프레임 멈춤으로 이어지지 않습니다. 반복 상호작용에서 할당 수가 늘어나면 누수나 캐시 미작동으로 보고 조사합니다.
 - 벤치마크 하네스는 M0에서 함께 만들고, CI에서 회귀를 감시합니다. 기준 초과는 빌드 실패로 처리합니다.
 - 개발 빌드에서는 Host 처리가 1ms를 넘는 프레임을 경고로 남깁니다.
-- native-image의 GC pause도 프레임 드랍 요인으로 측정합니다. 기준을 넘으면 GC 설정(Serial/Epsilon, 힙 크기) 조정을 SPEC에 기록합니다.
+- Kotlin/Native의 GC pause도 프레임 드랍 요인으로 측정합니다. 기준을 넘으면 GC 설정 조정을 SPEC에 기록합니다.
 
 ### 5.2 메모리 (NFR-3)
 
-**측정 기준은 macOS의 physical footprint입니다.** RSS는 이미지에서 매핑된 깨끗한 페이지까지 세기 때문에 실제 점유량을 과장합니다. 같은 프로세스가 RSS 127MB, footprint 54MB로 두 배 넘게 차이납니다. Activity Monitor의 "메모리" 열이 footprint입니다. 측정은 `desktop/scripts/measure-memory.sh`로 재현합니다.
+**측정 기준은 macOS의 physical footprint입니다.** RSS는 파일에서 매핑된 깨끗한 페이지까지 세기 때문에 실제 점유량을 과장합니다. Activity Monitor의 "메모리" 열이 footprint입니다. 창을 연 프로세스에 `footprint -p <pid>`를 실행해 읽습니다.
 
-**현재값 (2026-09-20, macOS 26.5.1, Apple M1, 스모크 테스트 창, 예전 GraalVM 이미지)**
-
-| 영역 | dirty | 정체 |
-|---|---|---|
-| `MALLOC_SMALL` | 14.0MB | **Skia의 네이티브 할당**. Java 힙이 아닙니다 |
-| 그래픽(Metal, 창 서페이스) | 10.0MB | 창 크기에 비례합니다 |
-| `IOSurface` | 7.5~9.4MB | 창 서페이스 |
-| `__DATA` dirty | 6.0MB | 이미지 힙의 쓰기 페이지 |
-| `IOAccelerator` | 4.9MB | 이 중 4.7MB는 회수 가능 |
-| 매핑된 파일 | 4.3MB | |
-| `untagged (VM_ALLOCATE)` | 2.5MB | **실제 SubstrateVM 힙** |
-| 기타 | 약 3.5MB | malloc 메타데이터, 페이지 테이블, 스택 |
-| **합계** | **54~56MB** | |
-
-**목표를 45MB에서 56MB로 고쳤습니다.** 45MB는 측정 전에 네이티브 AppKit 앱(20~25MB)을 보고 잡은 숫자였고, 실측으로 근거가 무너졌습니다.
-
-**측정으로 확인된 사실**
-
-1. **SubstrateVM 힙 상한은 footprint를 바꾸지 않습니다.** 기본값(RAM의 80%), 64MB, 24MB에서 `MALLOC_SMALL`이 모두 정확히 14MB입니다. Serial GC의 적응 정책이 이미 실제 사용량에 맞춰 힙을 잡습니다. 5.2가 이전에 이것을 최대 레버로 지목한 것은 틀린 전제였습니다.
-2. **14MB는 Skia의 네이티브 할당입니다.** `-R:` 계열 플래그가 닿지 않습니다. 실제 Java 힙은 2.5MB입니다.
-3. **로케일과 도달 가능 코드는 footprint에 영향이 없습니다.** 이미지 코드와 읽기 전용 힙은 `__TEXT`(18MB)와 깨끗한 `__DATA`(8.7MB)에 들어가고, footprint는 dirty 페이지만 셉니다. 이 레버들은 디스크 용량(65MB)을 줄이지 resident를 줄이지 않습니다.
-4. **`skiko.buffering=DOUBLE`은 JVM에서는 1.9MB를 줄이지만 네이티브 이미지에서는 동작하지 않습니다.** Skiko의 속성 보관 객체가 이미지 빌드 시점에 초기화돼서, 시작 시점에 설정한 값이 너무 늦게 도착합니다. IOSurface가 9408KB로 동일한 것을 측정으로 확인했습니다.
-
-**Windows 실측 (2026-09-23, private working set, `examples/memory_probe`, 예전 GraalVM 이미지)**
-
-지표가 다릅니다. macOS는 physical footprint, Windows는 작업 관리자가 "메모리" 열에 보여 주는
-private working set입니다. 직접 빼서 비교할 수 있는 값이 아니지만, **비교가 유리한 쪽이
-Windows입니다**: 네이티브 이미지의 코드는 DLL에서 매핑되는 파일 기반 페이지라 private에 잡히지
-않으므로, 아래 숫자는 거의 전부 더티 메모리입니다.
-
-| 빈 창 | Windows private ws | macOS footprint |
-|---|---|---|
-| 400x300 | 136.5MB | 38.5MB |
-| 800x600 | 138.7MB | 52.4MB |
-| 1600x1200 | 143.5MB | 90.2MB |
-| 픽셀 16배에 대한 증가분 | **7MB** | **51.7MB** |
-
-**Windows는 창 크기와 거의 무관합니다.** macOS에서는 서피스가 지배하고 픽셀 수에 선형인데(2배
-디스플레이라 더 가파릅니다), Windows는 서피스가 거의 보이지 않고 **고정분이 약 135MB**입니다.
-macOS의 고정분은 약 33MB이므로, **100MB가 Windows에만 있고 창을 아무리 줄여도 남습니다.**
-50MB 목표에 서피스 최적화는 Windows에서 의미가 없습니다.
-
-내용이 무는 값은 오히려 Windows가 작습니다(버튼 30개에 8.7MB, macOS는 15.6MB). 서피스와 같은
-이유로 보입니다.
-
-**어디서 오는지는 아직 확정하지 않았습니다.** 렌더러가 101.6MB(Windows) 대 70.5MB(macOS)이고
-그 차이는 Windows에만 있는 `-H:Preserve=module=java.desktop` 하나입니다. 다만 30MB의 크기
-차이가 100MB의 더티 메모리를 그대로 설명하지는 않습니다. 후보가 둘입니다.
-
-1. **보존된 모듈의 메타데이터**가 이미지 힙의 가변 객체로 들어갑니다. 가변이면 런타임 더티입니다.
-2. **Windows 로더의 재배치.** DLL이 선호 주소에 앉지 못하면 재배치가 적용되고, 재배치가 있는
-   페이지는 private이 됩니다. 네이티브 이미지의 힙은 절대 포인터가 많아 재배치 대상이 넓습니다.
-
-둘 다 이미지를 작게 만들라는 같은 방향을 가리킵니다. **2026-09-23에 되돌린 Windows NIK 전환이
-파일 개수가 아니라 이 숫자의 레버입니다**(INTENT의 데스크톱 항목 참조). 확정하려면 `Preserve`
-없이 빌드한 이미지로 같은 측정을 해야 합니다.
+**목표는 56MB입니다.** 처음의 45MB는 측정 전에 네이티브 AppKit 앱(20~25MB)을 보고 잡은 숫자였고, 2026-09-20의 실측으로 고쳤습니다. Skia와 그래픽이 Compose/Skia 프로세스의 바닥이며, 시스템 텍스트 스택을 공유하는 AppKit 앱은 지지 않는 비용입니다.
 
 **앱의 아이콘 (macOS)** [leader 승인] (darkpyonix leader, 2026-12-27, #1369): macOS 렌더러는 앱의 아이콘을 한 번만 풀어, Dock이 그리는 가장 큰 크기(한 변 256픽셀)로 한 벌만 둔다. 창이 같은 그림을 그리면 그때 원래 크기로 다시 푼다.
 
-**남은 여지**: 그래픽이 약 22.5MB로 전체의 40%를 넘고 창 크기에 비례합니다. Skia와 그래픽을 합친 약 36.5MB가 Compose/Skia 프로세스의 바닥이며, 시스템 텍스트 스택을 공유하는 AppKit 앱은 지지 않는 비용입니다.
-
-**더 줄이려면 IME 등록 메타데이터를 건드려야 합니다.** `ImeReachabilityFeature`가 패키지 단위로 등록하면서 약 7.8MB의 이미지 힙을 만듭니다. 이것을 좁히는 것이 남은 유일한 큰 레버지만, 실패하면 입력기가 텍스트 필드를 건드리는 순간 프로세스가 죽습니다(§6). **사람이 네이티브 빌드에서 한글을 직접 입력해 확인할 수 있을 때만 시도합니다.**
-
 **Kotlin/Native 빈 창 측정 방법 (Linux, Windows; #59)**
 
-위 표와 Windows 숫자는 GraalVM 네이티브 이미지로 잰 것이다. 지금 데스크톱이 싣는 Kotlin/Native 렌더러의 빈 창은 아래 방법으로 잰다. 이 방법은 보고만 하고 판정하지 않는다. 56MB 목표와 위 표는 그대로 둔다. Kotlin/Native 숫자는 이 방법의 첫 실행 결과로 아래에 OS별로 기록한다(#59).
+데스크톱이 싣는 Kotlin/Native 렌더러의 빈 창은 아래 방법으로 잰다. 이 방법은 보고만 하고 판정하지 않는다. 56MB 목표는 그대로 둔다. 숫자는 이 방법의 첫 실행 결과로 아래에 OS별로 기록한다(#59).
 
 - **앱**: `compose-rust/tests/fixtures/blank-window`. 800x600dp 창 하나에 창을 채우는 빈 `Box` 하나뿐이다. 내용과 입력이 없으므로 프로세스가 쥔 메모리는 렌더러, 그래픽 서피스, 창의 몫이다.
 - **빌드**: 같은 커밋의 릴리스 렌더러에 링크한다. Linux는 `build-linux.sh --release`로 그 자리에서 만들고, Windows는 같은 실행의 `windows-static-renderer-kit`을 받는다.
@@ -7609,7 +7533,7 @@ Windows (private working set, WARP)
 | +60초 | Working set (참고) | 60.1 | 60.1 | 61.7 |
 | +60초 | Private bytes (참고) | 116.3 | 115.6 | 116.3 |
 
-Windows의 지표는 카운터 `Working Set - Private`에서 읽었다. 같은 지표의 예전 GraalVM 값(138.7MB)은 다른 이미지의 값이므로 이 값과 이어 읽지 않는다. Linux와 Windows의 값은 서로 비교하지 않는다.
+Windows의 지표는 카운터 `Working Set - Private`에서 읽었다. Linux와 Windows의 값은 서로 비교하지 않는다.
 
 ### 5.3 렌더러 획득 (NFR-10, NFR-11)
 
@@ -7623,7 +7547,7 @@ Windows의 지표는 카운터 `Working Set - Private`에서 읽었다. 같은 �
 | 체크섬 파일 | 같은 이름에 `.sha256`. 내용은 `shasum -a 256` 출력(`<64자리 16진수>  <파일 이름>`) |
 | 주소 | `https://github.com/DarkPyonix/dioxus-compose/releases/download/v{crate_version}/{파일 이름}` |
 | `{target}` | `macos-aarch64`, `windows-x64`, `linux-x64`, `linux-arm64` |
-| 내용 | 아티팩트 루트에 플랫폼별 렌더러 디렉터리. Windows는 `bin/`, 나머지는 `lib/`. 루트의 `schema-hash.txt`에 이 렌더러의 스키마 해시가 들어 있습니다 |
+| 내용 | 아티팩트 루트에 렌더러 디렉터리 `lib/`. 루트의 `schema-hash.txt`에 이 렌더러의 스키마 해시가 들어 있습니다 |
 | 스키마 아티팩트 | `compose-rust-renderer-schema-{hash}-{target}.tar.gz`와 `.sha256`. 규격은 5.3.8 |
 
 `{target}`은 Cargo의 타깃 트리플에서 만들되, 아키텍처 표기가 릴리스와 다릅니다. Cargo의 `x86_64`는 `x64`, Linux의 `aarch64`는 `arm64`입니다. macOS만 두 표기가 같습니다.
@@ -7645,39 +7569,12 @@ Windows의 지표는 카운터 `Working Set - Private`에서 읽었다. 같은 �
 
 #### 5.3.4 링크된 바이너리가 실제로 실행될 것
 
-크레이트를 의존성으로 추가한 애플리케이션이 링크에 성공하고 실행에 실패하면 설치가 끝난 것이 아닙니다. Cargo는 의존성 빌드 스크립트의 링크 탐색 경로와 링크 라이브러리는 최종 바이너리까지 넘기지만 **링크 인자는 넘기지 않습니다.** rpath가 링크 인자이므로 소비자 바이너리에는 rpath가 없습니다. 그래서 다음 두 가지를 크레이트 안에서 해결합니다(INTENT D12).
+크레이트를 의존성으로 추가한 애플리케이션이 링크에 성공하고 실행에 실패하면 설치가 끝난 것이 아닙니다. Cargo는 의존성 빌드 스크립트의 링크 탐색 경로와 링크 라이브러리는 최종 바이너리까지 넘기지만 **링크 인자는 넘기지 않습니다.** rpath가 링크 인자이므로 소비자 바이너리에는 rpath가 없습니다. 그래서 다음 두 가지를 크레이트 안에서 해결합니다.
 
-- **라이브러리는 자기가 놓인 절대 경로를 자기 이름으로 답니다.** 빌드 스크립트가 렌더러를 확보한 직후, 그 라이브러리가 지금 있는 절대 경로를 라이브러리 자신에게 새깁니다. 소비자 바이너리는 그 절대 경로를 기록하고 로더는 rpath 없이 찾습니다. `COMPOSE_RUST_RENDERER_DIR`, 워크스페이스 빌드 결과물, 캐시, 다운로드 네 경로 모두에 적용하며, 이미 그 이름이면 아무것도 하지 않습니다.
-- **`compose_rust_host_*` 심벌의 보존.** 렌더러는 적재된 뒤 이름으로 이 심벌들을 찾습니다. 애플리케이션 코드는 그 이름을 한 번도 쓰지 않으므로 링커가 죽은 코드로 판단해 지웁니다. 지워진 바이너리는 실행 첫 순간에 심벌을 못 찾고 죽습니다. 주소를 담은 `#[used]` static이 죽은 코드 제거의 뿌리 역할을 합니다.
+- **렌더러는 정적 라이브러리로 링크됩니다.** 실행 파일 안에 들어가므로 실행할 때 찾을 렌더러 파일이 없고, rpath도 필요 없습니다. `COMPOSE_RUST_RENDERER_DIR`, 워크스페이스 빌드 결과물, 캐시, 다운로드 네 경로 모두 같습니다.
+- **`compose_rust_host_*` 심벌의 보존.** 렌더러는 이름으로 이 심벌들을 찾습니다. 애플리케이션 코드는 그 이름을 한 번도 쓰지 않으므로 링커가 죽은 코드로 판단해 지웁니다. 지워진 바이너리는 실행 첫 순간에 심벌을 못 찾고 죽습니다. 주소를 담은 `#[used]` static이 죽은 코드 제거의 뿌리 역할을 합니다.
 
-**이 크레이트의 빌드 스크립트는 rpath를 내보내지 않습니다.** 내보내면 이 저장소의 테스트 바이너리와 예제만 rpath로 살아나고, 이름 새기기가 고장나도 소비자 쪽에서만 드러납니다. rpath가 없으면 우리 바이너리가 소비자 바이너리와 같은 방식으로 적재되므로 같은 고장을 같은 자리에서 봅니다. 같은 이유로 `samples/`에는 `build.rs`가 없습니다.
-
-##### 플랫폼별 수단
-
-| 플랫폼 | 파일 안의 이름 | 빌드 스크립트가 하는 일 |
-|---|---|---|
-| macOS | `LC_ID_DYLIB`. 아티팩트는 `@rpath/libcompose_rust_renderer.dylib`로 나옵니다 | `install_name_tool -id <절대 경로>`. Xcode 명령줄 도구에 들어 있고 Rust 링커가 어차피 필요로 합니다 |
-| Linux | `DT_SONAME`. 아티팩트에는 없습니다 | SONAME이 없으면 링커가 연 경로를 그대로 `DT_NEEDED`에 적으므로 할 일이 없습니다. 있으면 푸는 시점에 `.dynamic`에서 그 항목을 들어냅니다. patchelf는 쓰지 않습니다 |
-| Windows | 없습니다. DLL은 로더의 탐색 경로로만 찾습니다 | 렌더러 디렉터리를 이름으로 말합니다. 소비자가 그 디렉터리를 `PATH`에 넣거나 안의 파일을 실행 파일 옆에 두어야 합니다 |
-
-Linux 공유 객체에는 `$ORIGIN` 런패스가 붙어 있어 심이 옆에 있는 이미지를 찾습니다. macOS 렌더러는 자기 위치를 `dladdr`로 알아내 옆의 Skia와 AWT 라이브러리를 찾습니다. 그래서 위의 절대 경로는 렌더러가 실제로 풀린 자리여야 하고, 그 아래 배치가 `<루트>/lib/`로 유지되어야 합니다. 라이브러리 파일 하나만 다른 곳에 복사해 두고 그 경로를 이름으로 박으면 링크와 적재는 되지만 첫 프레임에서 Skia를 찾지 못합니다.
-
-**Windows의 자동 해결은 아직 남아 있습니다.** 없애려면 빌드 스크립트가 `bin/`을 실행 파일 옆으로 복사해야 하고, 그러면 프로파일마다 수십 MB가 복사됩니다. **Windows 기계에서 확인할 수 있을 때 결정합니다.** 확인 없이 복사부터 넣으면 검증되지 않은 수십 MB짜리 동작이 모든 빌드에 들어갑니다. 그때까지는 빌드 스크립트가 할 일을 이름으로 말하는 것이 해결입니다.
-
-##### 절대 경로가 지나가는 세 단계
-
-절대 경로는 빌드한 기계의 사실이지 출하물의 사실이 아닙니다. 세 단계의 계약이 각각 다릅니다.
-
-| 단계 | 누가 | 라이브러리 이름 | 지켜야 할 것 |
-|---|---|---|---|
-| 1. 우리가 배포 | 릴리스 아티팩트를 만드는 쪽 | 상대 이름. macOS는 `@rpath/libcompose_rust_renderer.dylib`, Linux는 SONAME 없음 | 아티팩트는 어디에 풀어도 되어야 합니다. 절대 경로를 박아 배포하면 그 경로가 있는 기계에서만 동작합니다 |
-| 2. 소비자의 빌드 | `dioxus-compose`의 빌드 스크립트 | 그 기계에서의 절대 경로 | 이름을 바꾸는 대상은 소비자의 캐시나 작업 트리 안에 있는 사본입니다. 원본 아티팩트(`.tar.gz`)는 건드리지 않으므로 1단계는 그대로 유지됩니다 |
-| 3. 소비자가 앱을 출하 | 애플리케이션의 번들러 | 다시 상대 이름. macOS는 `@executable_path/../Frameworks/lib/...`, Linux는 `$ORIGIN/lib` 런패스와 짧은 `DT_NEEDED` | 2단계가 실행 파일에 남긴 절대 경로를 반드시 지워야 합니다. 지우지 않으면 개발자의 홈 디렉터리 경로가 출하된 바이너리에 남고, 다른 기계에서는 적재에 실패합니다 |
-
-3단계에서 렌더러를 어디에 복사하는지는 자유가 아닙니다. 렌더러는 자기가 적재된 디렉터리에서 Skia와 AWT 동반 파일을 찾고, AWT는 그 디렉터리의 부모에 `lib`을 붙인 자리에서 자기 파일을 읽습니다. macOS에서 확인한 결과, 동작하는 배치는 두 가지입니다. 렌더러 파일을 실행 파일 옆에 두는 것과, 렌더러의 `lib` 디렉터리를 통째로 옮기는 것(깊이는 상관없습니다)입니다. 그 둘 중 어느 쪽도 아닌 자리에 파일만 펼쳐 놓으면 안 됩니다. 파일을 `Contents/Frameworks`에 펼친 앱은 시작해서 렌더러까지 적재한 뒤 `Contents/lib/libjawt.dylib`을 찾다가 죽습니다. `Contents/Frameworks/lib`은 동작합니다.
-
-3단계는 애플리케이션이 정하는 일이며 이 프로젝트의 범위 밖입니다. 범위 안의 책임은 3단계가 가능하도록 남겨 두는 것입니다. 2단계는 되돌릴 수 없는 것을 굽지 않습니다. 실행 파일이 기록한 절대 경로는 `otool -L`(macOS)과 `readelf -d`(Linux)로 그대로 읽히고, macOS는 `install_name_tool -change <절대 경로> <상대 이름>`으로, Linux는 `patchelf --replace-needed`와 `--set-rpath '$ORIGIN/lib'`로 바꿀 수 있습니다. 번들러는 앱 개발자가 한 번 준비하는 환경이므로 patchelf를 요구해도 됩니다. 이 저장소의 `scripts/bundle-renderer.sh`가 그 작업을 하고, 샘플 릴리스 워크플로가 샘플을 묶을 때 실제로 그것을 씁니다.
-
+**이 크레이트의 빌드 스크립트는 rpath를 내보내지 않습니다.** 링크 인자는 이 저장소의 바이너리에만 닿으므로, 내보내면 소비자의 바이너리와 다르게 링크된 것을 우리가 시험하게 됩니다. 같은 이유로 `samples/`에는 `build.rs`가 없습니다.
 
 #### 5.3.5 렌더러가 링크되었는지는 기능 플래그가 아니라 빌드 결과가 정한다
 
@@ -7707,18 +7604,14 @@ Linux 공유 객체에는 `$ORIGIN` 런패스가 붙어 있어 심이 옆에 있
 7. 비어 있는 캐시에서 실제 다운로드가 동작하고, 걸린 시간과 캐시 크기를 기록합니다.
 8. 크레이트에 의존하기만 한 애플리케이션이 빌드되고, 실행되고, 창을 엽니다.
 9. **`build.rs`가 없는 소비자 크레이트**가 빌드되고, rpath를 하나도 갖지 않고, 실행됩니다. 이것이 이 절의 회귀 기준입니다. `build.rs`를 가진 샘플로는 확인되지 않습니다.
-10. 워크스페이스에서 직접 빌드한 렌더러도 같은 대접을 받습니다. 캐시에서 온 렌더러와 개발용 렌더러의 적재 방식이 다르면 안 됩니다.
+10. 워크스페이스에서 직접 빌드한 렌더러도 같은 대접을 받습니다. 캐시에서 온 렌더러와 개발용 렌더러의 링크 방식이 다르면 안 됩니다.
 11. 번들러를 거친 실행 파일에는 빌드한 기계의 절대 경로가 남아 있지 않습니다.
 
-**2026-09-21 1에서 7까지 충족.** 1에서 6은 `dioxus-compose/tests/renderer_resolution.rs`가 매 실행 확인합니다(5는 렌더러가 정말 없는 빌드에서만 컴파일되므로 `scripts/check.sh`가 `--no-default-features`로 한 번 더 돌립니다). 7은 Apple Silicon Mac에서 캐시를 비우고 측정했습니다: **6.3초, 캐시 119MB**(`.tar.gz` 32MB + 푼 것 86MB). 8은 `cargo build -p sample-calculator`로 확인했습니다. 바이너리가 캐시 절대 경로를 기록했고 창이 열렸습니다.
+**2026-09-21 1에서 7까지 충족.** 1에서 6은 `dioxus-compose/tests/renderer_resolution.rs`가 매 실행 확인합니다(5는 렌더러가 정말 없는 빌드에서만 컴파일되므로 `scripts/check.sh`가 `--no-default-features`로 한 번 더 돌립니다). 7은 Apple Silicon Mac에서 캐시를 비우고 측정했습니다: **6.3초, 캐시 119MB**(`.tar.gz` 32MB + 푼 것 86MB). 8은 `cargo build -p sample-calculator`로 확인했습니다. 창이 열렸습니다.
 
-**2026-09-21 9에서 11까지 macOS에서 충족.** 9는 `scripts/tests/consumer-crate.test.sh`가 확인합니다. `dioxus-compose/tests/fixtures/consumer/`에 `build.rs`가 없는 크레이트가 들어 있고, 스크립트가 그것을 빌드해 rpath 개수가 0인지와 실행이 0으로 끝나는지를 봅니다. cargo 테스트가 아니라 셸 스크립트인 이유는 두 가지입니다. 하나는 cargo 안에서 cargo를 부르는 일이라 같은 `target/`을 쓰면 잠금에서 멈추고, 별도 `target/`을 쓰면 의존성 전체를 한 번 더 빌드하기 때문입니다. 다른 하나는 이 확인이 링크된 실행 파일의 적재 명령을 읽는 일이라 확인 대상이 호스트 플랫폼의 도구(`otool`, `readelf`)이기 때문입니다. CI의 `shell` 잡이 `scripts/tests/*.test.sh`를 모두 돌립니다.
+9는 `scripts/tests/consumer-crate.test.sh`가 확인합니다. `dioxus-compose/tests/fixtures/consumer/`에 `build.rs`가 없는 크레이트가 들어 있고, 스크립트가 그것을 빌드해 rpath 개수가 0인지와 실행이 0으로 끝나는지를 봅니다. cargo 테스트가 아니라 셸 스크립트인 이유는 두 가지입니다. 하나는 cargo 안에서 cargo를 부르는 일이라 같은 `target/`을 쓰면 잠금에서 멈추고, 별도 `target/`을 쓰면 의존성 전체를 한 번 더 빌드하기 때문입니다. 다른 하나는 이 확인이 링크된 실행 파일을 읽는 일이라 쓰는 도구가 호스트 플랫폼의 것(`otool`, `readelf`, `nm`)이기 때문입니다. CI의 `shell` 잡이 `scripts/tests/*.test.sh`를 모두 돌립니다.
 
-10은 `renderer_resolution.rs`가 워크스페이스 경로와 변수 경로 각각에 대해, 진짜 Mach-O 라이브러리를 만들어 이름이 절대 경로로 바뀌는지 확인합니다. 이미 제 자리 이름을 달고 있는 라이브러리는 쓰기 권한을 뗀 채로 통과해야 하므로, 다시 쓰지 않는다는 것도 같은 방식으로 확인됩니다. 11은 같은 스크립트의 후반부가 확인합니다. 만들어진 실행 파일과 렌더러를 임시 디렉터리로 복사해 `scripts/bundle-renderer.sh`로 상대 이름으로 바꾸고, 기록된 경로에 절대 경로가 남지 않았는지 읽은 뒤, 빌드와 아무 상관 없는 디렉터리에서 실행합니다.
-
-이 절에 손으로 확인한 것은 다음과 같습니다. `build.rs` 없는 소비자 크레이트가 `LC_RPATH` 0개로 빌드되어 실행됐고, 샘플 네 개가 모두 같은 모양으로 빌드됐으며 `sample-calculator`가 창을 열었습니다. 번들한 샘플을 `/tmp` 아래 세 가지 배치(실행 파일 옆, `<루트>/lib`, `Contents/Frameworks/lib`)로 실행해 창이 뜨는 것을 확인했고, `Contents/Frameworks`에 펼친 배치가 실패하는 것도 확인했습니다.
-
-Windows와 Linux는 이 저장소에 실행할 기계가 없어 자동 테스트와 코드 검토까지만 확인했습니다. Linux 쪽 판단은 게시된 `.so`의 ELF 헤더를 읽어 SONAME이 없고 런패스가 `$ORIGIN`임을 확인한 것이 근거이고, SONAME을 지우는 편집 자체는 손으로 만든 ELF 픽스처로 `renderer_resolution.rs`가 확인합니다. `scripts/tests/consumer-crate.test.sh`는 두 플랫폼에서 같은 검사를 하도록 쓰여 있으므로, Linux 확인의 다음 단계는 CI의 `shell` 잡이 그것을 돌리는 것입니다.
+10은 `renderer_resolution.rs`가 워크스페이스 경로와 변수 경로 각각에 대해 같은 정적 아카이브를 찾아 그대로 링크하는지 확인합니다. 11은 `.github/scripts/check-single-executable.sh`와 번들 검사(`scripts/tests/sample-bundles.test.sh`가 그 검사를 시험합니다)가 확인합니다. 번들의 실행 파일이 렌더러 라이브러리나 빌드한 기계의 라이브러리를 부르면 실패합니다.
 
 #### 5.3.8 스키마 해시로 찾기 (NFR-16)
 
@@ -7800,9 +7693,9 @@ Cargo는 path 패키지의 유닛 해시에 패키지 경로를 넣지 않습니
 
 ### 5.5 AWT 없는 데스크톱 렌더러 (NFR-14)
 
-> **현황(2026-10-17).** macOS와 Linux에서 develop이 배포하는 데스크톱 렌더러는 Kotlin/Native 정적 렌더러이고 AWT를 쓰지 않습니다. 기본값 전환은 PR #113(3be2ec74, 2026-10-04 병합)으로 들어왔고 이슈 #22는 닫혔습니다. Windows는 아직 GraalVM native-image AWT 경로입니다. 그 경로는 Windows 렌더러(§5.6, PR #119, #174)가 들어오기 전까지만 남고, compose-rust가 내는 길은 Kotlin/Native뿐입니다(소유자, 2026-10-17).
+> **현황(2027-01-02).** 데스크톱 렌더러는 macOS, Linux, Windows 모두 Kotlin/Native 정적 렌더러 하나이고 AWT를 쓰지 않습니다. 이전의 네이티브 이미지 경로는 소유자의 지시로 저장소에서 걷어 냈습니다([leader, 2027-01-02], #59).
 
-**2026-10-03 소유자 결정(INTENT D4).** 배포되는 데스크톱 렌더러는 AWT를 쓰지 않습니다. 렌더러가 자기 창을 직접 열고 Compose 장면을 그 창에 붙여 그립니다. macOS와 Linux는 Kotlin/Native 정적 라이브러리이고, Windows는 Kotlin/Native `mingwX64`로 같은 길을 갑니다(§5.6, NFR-13). GraalVM native-image 위의 AWT 경로는 Windows 렌더러가 NFR-13을 통과할 때까지 Windows가 지금 내는 것으로만 남습니다.
+**2026-10-03 소유자 결정(INTENT D4).** 배포되는 데스크톱 렌더러는 AWT를 쓰지 않습니다. 렌더러가 자기 창을 직접 열고 Compose 장면을 그 창에 붙여 그립니다. macOS와 Linux는 Kotlin/Native 정적 라이브러리이고, Windows는 Kotlin/Native `mingwX64`로 같은 길을 갑니다(§5.6, NFR-13).
 
 | 플랫폼 | 창 | 렌더러 | 입력기 경로 |
 |---|---|---|---|
@@ -7815,7 +7708,7 @@ Cargo는 path 패키지의 유닛 해시에 패키지 경로를 넣지 않습니
 수용 기준:
 
 1. 아무 설정 없이 빌드한 데스크톱 샘플이 macOS와 Linux에서 Kotlin/Native 렌더러를 링크합니다. 링크된 실행 파일에 AWT와 JVM이 없습니다(`libawt`, `libjvm`, `JNI_OnLoad_*` 심볼이 없고, 실행 중 `java.home`을 찾지 않음). 빌드 산출물을 검사하는 테스트로 확인합니다. Windows는 NFR-13의 기준이 같은 것을 확인합니다.
-2. 앱을 빌드하는 기계에 JDK도 GraalVM도 필요 없습니다. 렌더러는 D10대로 아티팩트로 옵니다.
+2. 앱을 빌드하는 기계에 JDK가 필요 없습니다. 렌더러는 D10대로 아티팩트로 옵니다.
 3. 스모크 호스트가 세 플랫폼에서 창을 띄워 그리고, 창을 닫으면 `run`이 0을 돌려줍니다(CI).
 4. FR-19의 수용 기준(19.4, 19.7)이 이 경로에서 통과합니다.
 5. §6 IME 체크리스트 아홉 항목이 세 플랫폼의 이 빌드에서 통과합니다(사람이 확인). Compose의 플랫폼 텍스트 입력을 우회하는 경로가 코드에 없습니다.
@@ -7835,7 +7728,7 @@ Cargo는 path 패키지의 유닛 해시에 패키지 경로를 넣지 않습니
 
 **2026-10-03 소유자 결정(INTENT D18). 실험이 아니라 정식 통합입니다.** Windows 렌더러는 Kotlin/Native(`mingwX64`)로 빌드한 정적 라이브러리(`renderer/windows/`, `staticlib-windows/`)이고, Rust 앱의 MSVC 실행 파일에 링크됩니다. Skia와 skiko의 C++ 부분은 MSVC로 빌드해 같은 실행 파일에 들어갑니다. Compose와 skiko의 `mingwX64` 타깃은 Compose 포크의 커밋입니다(INTENT D19). 경계와 그 이유는 INTENT D18에 있습니다.
 
-**2026-10-26 소유자 결정: Windows 배포는 Kotlin/Native 정적 렌더러뿐입니다.** compose-rust가 Windows에 내는 렌더러는 `mingwX64` 정적 라이브러리(MSVC로 링크) 하나이고, Windows 앱은 macOS처럼 실행 파일 하나입니다. DLL, `icudtl.dat`, `include`가 없습니다. 자산 이름 `compose-rust-renderer-v<ver>-windows-x64.tar.gz`는 그대로 두고, 다음 버전부터 macOS, Linux와 같은 정적 키트를 뜻합니다. 대상은 Windows 10 이상이며 `D3DCOMPILER_47`을 불러오는 것은 허용합니다. GraalVM은 compose-rust의 배포에서 빠집니다. GraalVM 단일 바이너리는 확장 플러그인 포크(`thisisthepy/compose-multiplatform-extended`, 그쪽 #48 게이트)의 몫입니다. 실제 하드웨어 확인은 소유자의 Windows PC에서 하고, CI는 WARP를 씁니다. [user] "아니지 compose-rust는 kn만 사용하는거잖아" (2026-10-17), "그리고 Graal도 애초에 단일 바이너리로 나와야 하는데 그게 아니던데? dll, dat 그대로 있잖아. 분명 하나로 합치는걸 하자고 한지가 언젠데." (2026-10-26). `win32_window.c`는 그대로 둡니다(소유자의 C 하나 결정, 2026-10-04). 옮기는 일은 #26입니다.
+**2026-10-26 소유자 결정: Windows 배포는 Kotlin/Native 정적 렌더러뿐입니다.** compose-rust가 Windows에 내는 렌더러는 `mingwX64` 정적 라이브러리(MSVC로 링크) 하나이고, Windows 앱은 macOS처럼 실행 파일 하나입니다. DLL, `icudtl.dat`, `include`가 없습니다. 자산 이름 `compose-rust-renderer-v<ver>-windows-x64.tar.gz`는 그대로 두고, 다음 버전부터 macOS, Linux와 같은 정적 키트를 뜻합니다. 대상은 Windows 10 이상이며 `D3DCOMPILER_47`을 불러오는 것은 허용합니다. 실제 하드웨어 확인은 소유자의 Windows PC에서 하고, CI는 WARP를 씁니다. [user] "아니지 compose-rust는 kn만 사용하는거잖아" (2026-10-17). `win32_window.c`는 그대로 둡니다(소유자의 C 하나 결정, 2026-10-04). 옮기는 일은 #26입니다.
 
 **MinGW는 렌더러 아티팩트를 만드는 빌드 안에만 있습니다.** 앱을 빌드하는 사람의 툴체인은 Rust의 기본 Windows 타깃(`x86_64-pc-windows-msvc`)과 MSVC 링커이고, MinGW 툴체인, MinGW DLL, `windows-gnu` 타깃 어느 것도 요구하지 않습니다. 렌더러 아티팩트에 들어가는 MinGW 오브젝트는 MSVC 링커가 뜻을 바꾸지 않고 읽도록 고쳐진 것입니다(생성자 섹션, 되감기 정보).
 
@@ -7878,7 +7771,7 @@ Cargo는 path 패키지의 유닛 해시에 패키지 경로를 넣지 않습니
 
 ### 5.8 메모리 안정성 (NFR-17)
 
-2026-10-26에 소유자가 Mac에 띄워 둔 샘플 앱들(sample-v0.0.3, 채팅, 메모장, 상점, 통계의 Kotlin/Native와 GraalVM 빌드)이 이틀 뒤 모두 4기가를 넘었다고 보고했습니다. 같은 Mac에서 채팅 샘플의 입력창에 글자를 치고 메시지를 보내면 한 메시지에 약 17MB씩 `MALLOC_SMALL`이 늘고, 입력을 멈추면 늘지 않습니다. 그래픽 쪽(IOSurface, IOAccelerator, graphics)은 늘지 않습니다. 늘어난 것은 Rust 쪽 힙이고, 런타임이 노드를 갱신할 때마다 속성 버퍼 하나(약 1.5KB)를 풀에 쌓아 두고 다시 꺼내 쓰지 않는 것이 원인입니다. 런타임은 모든 플랫폼이 공유하므로 이 증상은 플랫폼에 묶이지 않습니다.
+2026-10-26에 소유자가 Mac에 띄워 둔 샘플 앱들(sample-v0.0.3, 채팅, 메모장, 상점, 통계)이 이틀 뒤 모두 4기가를 넘었다고 보고했습니다. 같은 Mac에서 채팅 샘플의 입력창에 글자를 치고 메시지를 보내면 한 메시지에 약 17MB씩 `MALLOC_SMALL`이 늘고, 입력을 멈추면 늘지 않습니다. 그래픽 쪽(IOSurface, IOAccelerator, graphics)은 늘지 않습니다. 늘어난 것은 Rust 쪽 힙이고, 런타임이 노드를 갱신할 때마다 속성 버퍼 하나(약 1.5KB)를 풀에 쌓아 두고 다시 꺼내 쓰지 않는 것이 원인입니다. 런타임은 모든 플랫폼이 공유하므로 이 증상은 플랫폼에 묶이지 않습니다.
 
 **요구사항.** 화면이 프레임마다 바뀌어도 런타임이 보유한 메모리는 프레임 수에 비례해 늘지 않습니다. 풀과 스크래치 버퍼는 크기에 상한이 있습니다.
 
@@ -7890,17 +7783,15 @@ Cargo는 path 패키지의 유닛 해시에 패키지 경로를 넣지 않습니
 
 ## 6. IME 수용 체크리스트 (FR-5, M1)
 
-native-image 빌드에서 macOS와 Windows 각각 수동으로 확인합니다.
+배포 빌드에서 macOS, Linux, Windows 각각 수동으로 확인합니다.
 
-**2026-10-03(INTENT D4, NFR-14): 확인 대상은 배포되는 빌드, 즉 AWT 없는 렌더러입니다.** 아래의 macOS 결과는 그 전의 native-image(AWT) 빌드에서 얻은 것이므로, macOS, Linux, Windows의 AWT 없는 빌드에서 아홉 항목을 다시 확인합니다.
+**2026-10-03(INTENT D4, NFR-14): 확인 대상은 배포되는 빌드, 즉 AWT 없는 렌더러입니다.** 아래의 macOS 결과는 AWT를 쓰던 그 전의 렌더러에서 얻은 것이므로, macOS, Linux, Windows의 AWT 없는 빌드에서 아홉 항목을 다시 확인합니다.
 
-**macOS arm64 결과 (2026-09-21, Liberica NIK 25, native-image 빌드)**: 5개 항목을 사람이 직접 확인했습니다. 조합 과정 표시, 조합 중 자모 단위 백스페이스, 조합 중 화살표 이동 시 확정 후 이동, 문장 중간 삽입, 한글 폰트 폴백입니다. **M1의 관문이 이 항목이었고, 통과했습니다.**
+**macOS arm64 결과 (2026-09-21, AWT를 쓰던 이전 렌더러)**: 5개 항목을 사람이 직접 확인했습니다. 조합 과정 표시, 조합 중 자모 단위 백스페이스, 조합 중 화살표 이동 시 확정 후 이동, 문장 중간 삽입, 한글 폰트 폴백입니다. **M1의 관문이 이 항목이었고, 통과했습니다.**
 
-확인 절차: `COMPOSE_RUST_SMOKE_IME=1 desktop/scripts/smoke-test.sh`로 텍스트 필드가 있는 스모크 창을 띄우고 한국어 입력기로 입력합니다. 이 플래그가 없으면 창에 라벨과 버튼만 있어서 타이핑할 곳이 없습니다.
+확인 절차: 텍스트 필드가 있는 샘플을 배포되는 렌더러로 빌드해 띄우고 한국어 입력기로 입력합니다.
 
 남은 4개는 미확인이며, 자동화할 수 없으므로 사람이 실행해야 합니다.
-
-여기서 발견한 실패 양상을 남겨 둡니다. 등록되지 않은 입력 경로는 빌드도 렌더링도 멀쩡히 통과한 뒤, 입력기가 텍스트 필드를 건드리는 순간 Objective-C 예외로 프로세스를 abort시킵니다. Java 스택 트레이스 없이 창이 그냥 사라지므로, 이 증상이 보이면 실행 로그에서 `JNI Lookup Exception`과 그 앞의 `NoSuchMethodError`를 먼저 찾으십시오. 근본 대응은 `ImeReachabilityFeature`가 패키지 단위로 등록하는 것입니다(INTENT D9-macOS).
 
 - [x] "안녕하세요" 입력 시 조합 과정이 정상 표시됨
 - [x] 조합 중 백스페이스로 자모 단위 삭제
@@ -7912,35 +7803,9 @@ native-image 빌드에서 macOS와 Windows 각각 수동으로 확인합니다.
 - [ ] Host가 `TextChanged`를 받는 동안 조합이 리셋되지 않음
 - [x] 한글 폰트 폴백 (두부 문자 없음)
 
-native-image(AWT) 빌드에서 실패하면 INTENT D4의 이전 결정에 따라 native-image 설정(ServiceLoader, JNI/리플렉션 config, 로케일/문자셋)부터 점검합니다. AWT 없는 빌드에서는 그 플랫폼의 창이 입력기 사건을 Compose의 플랫폼 텍스트 입력에 넘기는 자리부터 봅니다.
-
-**입력 경로 등록은 반드시 빌드 시점 Feature(`ImeReachabilityFeature`)로 합니다.** 메타데이터에 `allDeclaredMethods`를 쓰면 안 됩니다. JDK가 선언만 하고 라이브러리에 넣지 않은 네이티브 메서드(`CInputMethod.nativeHandleEvent`)까지 링크 대상이 되어, Java 스택 트레이스 없이 dyld 단계에서 라이브러리 로드가 실패합니다. 반대로 등록이 부족하면 렌더링까지 정상 동작한 뒤 입력기가 텍스트 필드를 건드리는 순간 프로세스가 abort합니다.
+실패하면 그 플랫폼의 창이 입력기 사건을 Compose의 플랫폼 텍스트 입력에 넘기는 자리부터 봅니다.
 
 ## 7. 접근성 (NFR-8)
-
-**2026-09-21: 네이티브 이미지가 라벨된 접근성 트리를 노출하고, 트리를 읽어도 죽지 않습니다.**
-
-| | JVM 개발 셸 | native-image (수정 전) | native-image (수정 후) |
-|---|---|---|---|
-| 트리 요소 수 | 14 | 1 | 12 |
-| 라벨된 컨트롤 | 있음 | 없음 | `AXStaticText`, `AXButton` |
-| 질의 후 프로세스 | 정상 | 중단(exit 134) | 정상 |
-
-### 원인: 네이티브 링크에서 클래스가 제거됨
-
-Objective-C 쪽은 Java의 역할(role)을 **클래스 이름 문자열**로 바꿔 `NSClassFromString`으로 찾습니다. 그래서 `GroupAccessibility`, `ButtonAccessibility`, `StaticTextAccessibility`, `IgnoreAccessibility`를 심볼로 참조하는 코드가 이미지 안에 없습니다. `-force_load`가 오브젝트를 가져와도 링커가 참조 없는 클래스로 보고 제거합니다. 수정 전 빌드에는 아카이브의 `*Accessibility` 클래스 38개 중 12개만 남아 있었고, 사라진 것이 정확히 역할이 가리키는 클래스들이었습니다.
-
-`NSClassFromString`이 nil을 반환하고, `[nil alloc]`이 nil이 되고, 그 nil을 AppKit이 자식 배열에 넣으려다 예외를 던집니다.
-
-**정적 분석이 이것을 볼 수 없습니다.** 문제가 Java 도달 가능성이 아니라 네이티브 링크에 있기 때문입니다. `--exact-reachability-metadata`가 아무 누락도 보고하지 않으면서 증상이 그대로였던 이유입니다.
-
-기각된 가설 둘을 기록해 둡니다. `GetFieldID(AccessibleRole, "key")` 실패는 원인이 아닙니다. 해당 네이티브가 **호출조차 되지 않았습니다**. Java 예외도 아닙니다. Java 예외는 `NSGenericException`으로 나타나며 실제 예외는 `NSInvalidArgumentException`이었고, 이는 nil 자식만이 만듭니다.
-
-### 수정
-
-`build-native.sh`가 아카이브에서 `*Accessibility` 클래스 목록을 읽어 전부 링크 루트(`-Wl,-u`)로 지정합니다. JDK가 역할을 추가해도 목록이 낡지 않습니다. 이미지 크기는 50KB 늘었습니다.
-
-`desktop/scripts/tests/accessibility-link.test.sh`가 아카이브의 클래스와 빌드된 라이브러리의 클래스를 비교해 누락이 있으면 실패합니다. 빌드도 스모크 테스트도 둘 다 통과하므로, 이 검사가 없으면 부재를 알 방법이 없습니다. CI의 macOS 빌드 뒤에 붙였습니다.
 
 ### 7.2 Kotlin/Native 데스크톱 렌더러 접근성 (#418, #419)
 
@@ -7957,14 +7822,13 @@ Objective-C 쪽은 Java의 역할(role)을 **클래스 이름 문자열**로 바
 
 ### 수용 기준
 
-- [x] native-image의 접근성 트리가 JVM과 같은 구조로 노출됨
 - [x] 트리를 질의해도 프로세스가 중단되지 않음
 - [x] Kotlin/Native macOS 렌더러(단일 창·다중 창)가 `NSAccessibility` 트리에 `AXButton`, `AXStaticText`, `AXTextField`, `AXCheckBox` 역할과 라벨·값·상태를 노출하고, `AXPress`(`accessibilityPerformPress`)와 포인터 클릭으로 `HostEvent.Clicked`가 전달되어 화면과 접근성 트리가 바뀌는 자동 테스트(`renderer/macos/test/MacosAccessibilityTest.kt`)가 통과함 (#418)
 - [ ] macOS VoiceOver가 Text와 Button 라벨을 읽음: **사람이 확인해야 합니다**
 - [ ] Tab 키 포커스 순회
 - [ ] Windows UI Automation 컨트롤 패턴·상태·계층·동작 노출 및 Narrator 확인 (#419)
 
-VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다. 오늘까지는 VoiceOver를 켜는 것만으로 프로세스가 죽어서 2단계를 넘어갈 수 없었고, 이제 끝까지 진행할 수 있습니다.
+VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다.
 
 ## 8. 열린 질문 추적
 
@@ -7992,4 +7856,4 @@ VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다
 2. `with_default_font`가 `Mono`를 뺀 모든 역할을 채운다(fr52_a_default_font_names_every_role_but_mono).
 3. 스택으로 쓴 `Text`, `Button`, `Chip`, `TextField`의 한글이 번들한 한글 얼굴로 그려진다(fr52_text_in_a_stack_takes_hangul_from_the_shipped_korean_face 등). 한글 얼굴이 없으면 그렇지 않다(fr52_without_the_korean_face_hangul_comes_from_the_machine).
 4. 글꼴 목록의 다음 글꼴로 넘어간 글자의 측정값이 그린 값과 같다(fr48_missing_glyph_falls_to_next_font).
-5. 데스크톱 렌더러 셋(macOS, Linux, Windows Kotlin/Native와 GraalVM)은 같은 인터프리터 파일로 빌드되므로 위 테스트가 그 셋을 덮는다. 실제 창에서 본 확인은 Ember 화면으로 따로 한다.
+5. 데스크톱 렌더러 셋(macOS, Linux, Windows)은 같은 인터프리터 파일로 빌드되므로 위 테스트가 그 셋을 덮는다. 실제 창에서 본 확인은 Ember 화면으로 따로 한다.
