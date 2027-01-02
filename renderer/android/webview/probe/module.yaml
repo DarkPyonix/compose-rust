@@ -20,7 +20,8 @@ repositories:
 dependencies:
   - $compose.runtime
   - $compose.foundation
-  - $compose.material3
+  # By name: the toolchain resolves $compose.material3 on a line of its own.
+  - org.jetbrains.compose.material3:material3:1.13.0
   - $compose.ui
   - androidx.activity:activity-compose:1.13.0
   # The renderer's sources read AVIF with libavif's Android library where the system cannot.
@@ -30,8 +31,14 @@ dependencies:
   - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2
 
 settings:
-  compose: enabled
+  compose:
+    enabled: true
+    version: 1.13.0
   android:
     namespace: dev.darkpyonix.composerust.webviewprobe
     applicationId: dev.darkpyonix.composerust.webviewprobe
+    # The lowest the Compose libraries accept.
+    compileSdk:
+      apiLevel: 37
+      minorApiLevel: 1
     minSdk: 26
