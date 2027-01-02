@@ -91,6 +91,149 @@ private fun isAvifHeader(bytes: ByteArray): Boolean {
     return false
 }
 
+/** The kinds that are pictures made of pixels. */
+internal val PICTURE_KINDS: Set<AssetKind> =
+    setOf(AssetKind.Png, AssetKind.Jpeg, AssetKind.Webp, AssetKind.Gif, AssetKind.Avif)
+
+/**
+ * The most pixels a picture may have. One of this size takes 400 MB once it is read. The limit
+ * is a starting value, the same on every platform, so a picture one of them refuses is refused
+ * by all.
+ */
+internal const val LARGEST_PICTURE_PIXELS = 100_000_000L
+
+/** The sides a picture's header gives it, which a damaged or a made up header can make any size. */
+internal class PictureSize(val width: Long, val height: Long) {
+    // Compared by division: two sides of 32 bits multiplied can pass what a Long holds.
+    val pixels: Long
+        get() = if (width > 0 && height > Long.MAX_VALUE / width) Long.MAX_VALUE else width * height
+}
+
+/**
+ * The size the header of a picture names, read without its pixels, or null where [bytes] are
+ * none of the five formats or end before saying it.
+ *
+ * The renderer reads it rather than each platform's decoder, so that every platform judges the
+ * same bytes alike, the browser's decoder included, which gives no size before the pixels.
+ */
+internal fun pictureHeaderSize(bytes: ByteArray): PictureSize? {
+    val file = HeaderBytes(bytes)
+    return try {
+        when (rasterHeaderKind(bytes)) {
+            // The first chunk is IHDR, which starts with the two sides.
+            AssetKind.Png -> PictureSize(file.u32(16), file.u32(20))
+            AssetKind.Gif -> PictureSize(file.u16Little(6), file.u16Little(8))
+            AssetKind.Jpeg -> file.jpegSize()
+            AssetKind.Webp -> file.webpSize()
+            AssetKind.Avif -> file.avifSize()
+            else -> null
+        }
+    } catch (cut: IndexOutOfBoundsException) {
+        // The file ends inside its header. The decoder refuses it with a reason of its own.
+        null
+    }
+}
+
+/** Numbers out of a picture's header. Reading past the end throws [IndexOutOfBoundsException] on every platform. */
+private class HeaderBytes(private val bytes: ByteArray) {
+    fun u8(at: Int): Int {
+        if (at < 0 || at >= bytes.size) throw IndexOutOfBoundsException("$at of ${bytes.size}")
+        return bytes[at].toInt() and 0xFF
+    }
+
+    fun u16(at: Int): Long = ((u8(at) shl 8) or u8(at + 1)).toLong()
+
+    fun u32(at: Int): Long = (u16(at) shl 16) or u16(at + 2)
+
+    fun u16Little(at: Int): Long = ((u8(at + 1) shl 8) or u8(at)).toLong()
+
+    private fun u24Little(at: Int): Long = (u8(at + 2).toLong() shl 16) or u16Little(at)
+
+    private fun isText(at: Int, text: String): Boolean = text.indices.all { u8(at + it) == text[it].code }
+
+    /** The frame header, which any number of other segments may come before. */
+    fun jpegSize(): PictureSize? {
+        var at = 2
+        while (true) {
+            if (u8(at) != 0xFF) return null
+            val marker = u8(at + 1)
+            when (marker) {
+                // Filling before a marker.
+                0xFF -> at += 1
+                // Markers that are nothing but themselves.
+                0x01, in 0xD0..0xD8 -> at += 2
+                // The pixels begin, or the picture ends, and no size came.
+                0xD9, 0xDA -> return null
+                // Every frame header but the three numbers that are tables.
+                0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF ->
+                    return PictureSize(width = u16(at + 7), height = u16(at + 5))
+                else -> {
+                    val length = u16(at + 2).toInt()
+                    if (length < 2) return null
+                    at += 2 + length
+                }
+            }
+        }
+    }
+
+    /** The canvas of an extended file, or the one picture of a simple one, lossy or lossless. */
+    fun webpSize(): PictureSize? = when {
+        isText(12, "VP8X") -> PictureSize(u24Little(24) + 1, u24Little(27) + 1)
+        isText(12, "VP8L") -> {
+            val sides = u16Little(21) or (u16Little(23) shl 16)
+            PictureSize((sides and 0x3FFF) + 1, ((sides shr 14) and 0x3FFF) + 1)
+        }
+        // Two bits of each side are how a browser may enlarge it, not its size.
+        isText(12, "VP8 ") -> PictureSize(u16Little(26) and 0x3FFF, u16Little(28) and 0x3FFF)
+        else -> null
+    }
+
+    /**
+     * The largest `ispe` property: the picture's own where it is one image, and the whole
+     * grid's where it is made of tiles, whose sizes are there as well.
+     */
+    fun avifSize(): PictureSize? {
+        val end = bytes.size.toLong()
+        val meta = box("meta", 0, end) ?: return null
+        // `meta` starts with a version and flags before the boxes in it.
+        val properties = box("iprp", meta.first + 4, meta.last + 1) ?: return null
+        val container = box("ipco", properties.first, properties.last + 1) ?: return null
+        var largest: PictureSize? = null
+        var at = container.first
+        while (true) {
+            val found = box("ispe", at, container.last + 1) ?: return largest
+            val size = PictureSize(u32(found.first.toInt() + 4), u32(found.first.toInt() + 8))
+            if (size.pixels > (largest?.pixels ?: -1L)) largest = size
+            at = found.last + 1
+        }
+    }
+
+    /** Where the content of the next box called [name] is, between [from] and [end], or null. */
+    private fun box(name: String, from: Long, end: Long): LongRange? {
+        var at = from
+        while (at + 8 <= end) {
+            val start = at.toInt()
+            val said = u32(start)
+            val header = if (said == 1L) 16L else 8L
+            val length = when (said) {
+                // To the end of the file.
+                0L -> end - at
+                // Too long for 32 bits, so the length follows the name.
+                1L -> if (u32(start + 8) == 0L) u32(start + 12) else Long.MAX_VALUE / 2
+                else -> said
+            }
+            if (length < header) return null
+            if (isText(start + 4, name)) return at + header until minOf(at + length, end)
+            at += length
+        }
+        return null
+    }
+}
+
+/** Whether a WebP is an animation, which its extended header says in one bit. */
+internal fun webpHasFrames(bytes: ByteArray): Boolean =
+    bytes.size > 20 && "VP8X".indices.all { bytes[12 + it].toInt() == "VP8X"[it].code } && bytes[20].toInt() and 0x02 != 0
+
 /** Whether a GIF or a WebP says it has more than one frame, read from its header alone. */
 internal fun saysItIsAnimated(bytes: ByteArray): Boolean {
     val text = bytes.copyOf(minOf(bytes.size, 4096)).decodeToString()

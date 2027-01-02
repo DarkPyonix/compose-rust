@@ -1,11 +1,14 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,6 +18,7 @@ import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.SemanticsRole
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.foundation.requestedRange
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
@@ -44,7 +48,7 @@ private const val EMPTY_ITEM_COUNT = 200
 private const val FIRST_ITEM_NODE = 100
 
 /**
- * What the Host answers to a `RangeRequested`: exactly `count` items starting at `start`,
+ * What the Host answers to a `RangeRequested`: `count` items starting at `start`,
  * replacing whatever window was materialised before.
  */
 private fun window(
@@ -62,6 +66,7 @@ private fun window(
         val index = start + offset
         add(Mutation.Create(box, WidgetKind.Box))
         add(Mutation.SetProp(box, PropertyKind.ItemKey, PropertyValue.Text("key-$index")))
+        add(Mutation.SetProp(box, PropertyKind.ItemIndex, PropertyValue.Integer(index.toLong())))
         if (empty) {
             add(Mutation.Create(text, WidgetKind.Box))
         } else {
@@ -275,6 +280,47 @@ class LazyColumnTest {
         assertTrue(requests.isNotEmpty(), "the row has to ask for a range")
         assertTrue(requests.size < 40, "the row never settled: ${requests.map { it.start to it.count }}")
         assertTrue(requests.last().count < EMPTY_ITEM_COUNT / 2, "empty items made the row ask for all")
+    }
+
+    /**
+     * A reader is told how many items a lazy list has, not how many of them exist right now,
+     * and hears the same number after a scroll.
+     */
+    @Test
+    fun fr71_a_lazy_list_says_how_many_items_it_has() {
+        for (widget in listOf(WidgetKind.LazyColumn, WidgetKind.LazyRow, WidgetKind.LazyGrid)) {
+            runComposeUiTest {
+                val connection = FakeHostConnection(
+                    listOf(
+                        Mutation.Create(LIST, widget),
+                        Mutation.SetModifier(LIST, 0, ProtocolModifier.Size(200f, 200f)),
+                        Mutation.SetModifier(LIST, 1, ProtocolModifier.Semantics(SemanticsRole.List, 0)),
+                        Mutation.SetProp(LIST, PropertyKind.ItemCount, PropertyValue.Integer(1_000)),
+                        Mutation.SetProp(LIST, PropertyKind.OnRangeRequested, PropertyValue.Integer(RANGE_HANDLER)),
+                    ),
+                )
+                var materialised = 0
+                connection.respondWith { event ->
+                    if (event is HostEvent.RangeRequested) {
+                        val batch = window(event.start, event.count, materialised)
+                        materialised = event.count
+                        HostResponse(batch)
+                    } else {
+                        HostResponse()
+                    }
+                }
+                setContent { ComposeRustContent(rememberComposeRustHost(connection)) }
+                waitForIdle()
+                fun told() = onNodeWithTag(nodeTestTag(LIST)).fetchSemanticsNode()
+                    .config.getOrNull(SemanticsProperties.CollectionInfo)?.rowCount
+                assertEquals(1_000, told(), "$widget")
+
+                onNodeWithTag(nodeTestTag(LIST)).performScrollToIndex(500)
+                waitForIdle()
+                assertTrue(materialised in 1 until 200, "$widget keeps a window, of $materialised")
+                assertEquals(1_000, told(), "$widget after a scroll")
+            }
+        }
     }
 
     /** The first materialised child is the item at the requested `start`. */

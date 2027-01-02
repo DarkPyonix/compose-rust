@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RadialGradientShader
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.asComposeShader
 import androidx.compose.ui.graphics.skiaShader
 import androidx.compose.ui.graphics.skiaPaint
@@ -26,6 +27,8 @@ import androidx.compose.ui.text.font.FontListFontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import dev.darkpyonix.composerust.protocol.AssetKind
 import kotlin.math.abs
 import androidx.compose.ui.text.platform.SystemFont
 import org.jetbrains.skia.AnimationFrameInfo
@@ -33,11 +36,14 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
+import org.jetbrains.skia.EncodedOrigin
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
 import org.jetbrains.skia.FontWidth
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Matrix33
+import org.jetbrains.skia.impl.use
 import org.jetbrains.skia.svg.SVGDOM
 import org.jetbrains.skia.svg.SVGLength
 import org.jetbrains.skia.svg.SVGLengthUnit
@@ -52,8 +58,69 @@ import org.jetbrains.skia.svg.SVGLengthUnit
  */
 typealias VectorDocument = SVGDOM
 
+/**
+ * Decoded straight into the bitmap that is kept. `toComposeImageBitmap` draws the picture
+ * into one instead, and Skia then keeps the decoded pixels in its own cache as well: a second
+ * copy, which nothing reads and which stays until another picture is decoded.
+ */
 internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
-    Image.makeFromEncoded(bytes).toComposeImageBitmap()
+    Image.makeFromEncoded(bytes).use { image ->
+        val bitmap = Bitmap()
+        bitmap.allocPixels(ImageInfo.makeN32Premul(image.width, image.height))
+        if (!image.readPixels(null, bitmap, 0, 0, false)) return null
+        bitmap.setImmutable()
+        bitmap.asComposeImageBitmap()
+    }
+
+/**
+ * [decodeRasterAsset] with [sample] pixels of a side, a power of two of at most 8, made one.
+ *
+ * Skia reads a JPEG and a WebP smaller without reading them whole first. A PNG and a GIF it
+ * does not, and a file that is cut short it reads that way only by failing, so those are read
+ * whole and made smaller, and show what they always showed.
+ */
+internal fun decodeRasterAsset(bytes: ByteArray, sample: Int): ImageBitmap? {
+    if (sample <= 1) return decodeRasterAsset(bytes)
+    val kind = rasterHeaderKind(bytes)
+    val smaller = if (kind == AssetKind.Jpeg || kind == AssetKind.Webp) decodeSmaller(bytes, sample) else null
+    return smaller ?: decodeRasterAsset(bytes)?.sampled(sample)
+}
+
+private fun decodeSmaller(bytes: ByteArray, sample: Int): ImageBitmap? = try {
+    Codec.makeFromData(Data.makeFromBytes(bytes)).use { codec ->
+        val bitmap = Bitmap()
+        bitmap.allocPixels(ImageInfo.makeN32Premul(sampledSide(codec.width, sample), sampledSide(codec.height, sample)))
+        codec.readPixels(bitmap)
+        bitmap.setImmutable()
+        bitmap.turned(codec.encodedOrigin).asComposeImageBitmap()
+    }
+} catch (refused: RuntimeException) {
+    null
+}
+
+/** This picture as its file asks to be turned: a camera held upright stores the photo on its side. */
+private fun Bitmap.turned(origin: EncodedOrigin): Bitmap {
+    if (origin == EncodedOrigin.TOP_LEFT) return this
+    val upright = Bitmap()
+    val (across, down) = if (origin.swapsWidthHeight()) height to width else width to height
+    upright.allocPixels(ImageInfo.makeN32Premul(across, down))
+    upright.erase(0)
+    Canvas(upright).use { canvas ->
+        canvas.concat(origin.toMatrix(across, down))
+        Image.makeFromBitmap(this).use { canvas.drawImage(it, 0f, 0f) }
+    }
+    upright.setImmutable()
+    return upright
+}
+
+/** The size of the picture in [bytes] as it is drawn, turned as its file asks, read without its pixels. */
+internal fun rasterSizeOf(bytes: ByteArray): IntSize? =
+    Image.makeFromEncoded(bytes).use { IntSize(it.width, it.height) }
+
+/** How many pixels the picture in [bytes] has. Skia draws a bitmap of any size, so all of them are in [bitmap]. */
+@Suppress("UNUSED_PARAMETER")
+internal fun pixelSizeOf(kind: AssetKind, bytes: ByteArray, bitmap: ImageBitmap): IntSize =
+    IntSize(bitmap.width, bitmap.height)
 
 /**
  * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one
@@ -193,8 +260,27 @@ internal fun rewriteSkiaEllipseGradients(bytes: ByteArray): ByteArray {
  * which the cache empties when the font is released, so its caches of loaded fonts do not
  * keep the file after the Host let go of it.
  */
-internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
-    val data = Data.makeFromBytes(bytes)
+internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? = fontAsset(bytes, Data.makeFromBytes(bytes))
+
+/**
+ * Reads a font file that is part of the program, [length] bytes at [address], where it is.
+ *
+ * Skia reads the file at that address for as long as a typeface needs it. The byte array here
+ * is for the tables this renderer reads itself, and nothing holds it after this returns.
+ */
+internal fun decodeStaticFontAsset(address: Long, length: Int): StaticFontRead {
+    val data = skiaDataAt(address, length) ?: return StaticFontRead.Unsupported
+    val bytes = data.bytes
+    fontFileProblem(bytes)?.let {
+        data.close()
+        return StaticFontRead.Refused(it)
+    }
+    val font = fontAsset(bytes, data) ?: return StaticFontRead.Refused("this platform's graphics cannot read it")
+    return StaticFontRead.Read(font)
+}
+
+/** The font of the file [data] holds, whose content is [bytes]. Closes [data] where there is none. */
+private fun fontAsset(bytes: ByteArray, data: Data): Asset.Font? {
     val typeface = FontMgr.default.makeFromData(data) ?: run {
         data.close()
         return null
@@ -251,8 +337,8 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
 }
 
 /**
- * Skia's copy of one font file. A typeface already made holds the file itself, so closing
- * the copy here takes nothing from it.
+ * Skia's hold on one font file: a copy of its own, or the place in the program where the file
+ * is. A typeface already made holds the file itself, so closing this one takes nothing from it.
  */
 internal class SkiaFontFile(data: Data) : FontFile {
     private var held: Data? = data

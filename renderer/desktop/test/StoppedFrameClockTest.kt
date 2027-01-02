@@ -9,6 +9,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -25,24 +26,23 @@ class StoppedFrameClockTest {
     @Test
     fun pr3_a_request_while_the_frame_clock_is_stopped_is_served_within_a_second() = runBlocking {
         val frames = FrameRequestSource()
-        val served = mutableListOf<Long>()
+        // The loop runs on another thread, so what it served comes back through a channel.
+        val served = Channel<Long>(Channel.UNLIMITED)
         val loop = launch(Dispatchers.Default) {
             serveFrameRequests(
                 frames.counter,
                 awaitFrame = { awaitCancellation() },
-                serve = { nanos -> synchronized(served) { served += nanos } },
+                serve = { nanos -> served.trySend(nanos) },
             )
         }
         delay(20)
         val asked = TimeSource.Monotonic.markNow()
         frames.request()
-        withTimeout(1_000) {
-            while (synchronized(served) { served.isEmpty() }) delay(5)
-        }
+        withTimeout(1_000) { served.receive() }
         val waited = asked.elapsedNow().inWholeMilliseconds
         delay(400)
         loop.cancelAndJoin()
-        assertEquals(1, served.size, "one request, one call")
+        assertTrue(served.tryReceive().isFailure, "one request, one call")
         assertTrue(waited < 1_000, "served after $waited ms")
     }
 

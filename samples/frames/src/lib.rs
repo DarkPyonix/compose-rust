@@ -217,7 +217,12 @@ impl Screen {
             self.dispatch(HostEvent::new(
                 *node_id,
                 *handler_id,
-                EventPayload::RangeRequested { start: 0, count },
+                EventPayload::RangeRequested {
+                    start: 0,
+                    count,
+                    first_visible: 0,
+                    focused: None,
+                },
             ));
         }
         lists.len()
