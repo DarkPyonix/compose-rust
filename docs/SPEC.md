@@ -3852,11 +3852,26 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
   `localhost`의 출처만 허용한다. 허용 밖으로의 이동과 새 창 요청은 막고, 막은 것은 `WebScreenError`가 아니라
   로그 한 줄로 남긴다. `loopback_only`가 true인데 `url`이 루프백이 아니면 열지 않고
   `WebScreenError::OriginNotAllowed`를 돌려준다.
-- **경계.** 런처와 `:web` 프로세스 사이는 Android의 바인더 하나(`Messenger`)로 열기, 닫기, 닫힘 신호만 오간다.
+- **막은 링크를 앱에 알림 ([leader], 2027-01-02, 요청: Ember #1701).** 핸들의 `on_blocked(FnMut(&WebScreenBlocked))`는
+  페이지가 허용 밖으로 이동하려다 막힐 때(링크, 스크립트, 리다이렉트)와 새 창을 청할 때마다 불린다. 앱은 이것으로 링크를
+  시스템 브라우저에서 열 수 있다. 툴킷은 스스로 아무것도 열지 않는다.
+  - `WebScreenBlocked`는 `url`(주소 전체), `new_window`(새 창 요청인지), `by_user`(사용자가 누른 것인지)를 갖는다.
+    새 창은 어느 출처든 열리지 않으므로 허용한 출처의 새 창 요청도 알린다.
+  - 주소는 페이지가 정한 값이라 믿을 수 없다. 스크립트도 이동을 시킬 수 있으므로, 앱이 열기 전에 `by_user`와 주소를
+    확인해야 한다는 것을 API 문서에 적는다.
+  - 프레임 안의 이동과 폼의 전송은 막기만 하고 알리지 않는다. 프레임은 사용자가 보던 페이지의 이동이 아니고, 폼은 주소만으로
+    다시 보낼 수 없다.
+  - 핸들러는 닫힘 신호처럼 다음 프레임에, 앱이 웹 화면 뒤에 가려 있어도 불린다. 한 프레임 전에 16개까지만 쌓고, 길이가
+    65,536자를 넘는 주소는 알리지 않는다. 페이지가 앱을 알림으로 덮지 못하게 하기 위해서다. 넘친 것은 로그에만 남는다.
+- **경계.** 런처와 `:web` 프로세스 사이는 Android의 바인더 하나(`Messenger`)로 열기, 닫기, 닫힘 신호와 막은 링크의 알림만 오간다.
   페이지와 앱의 데이터는 이 길로 오가지 않는다. 데이터는 앱이 루프백에 연 서버로 간다(Ember의 설계).
   새 `compose_rust_host_*`/`compose_rust_renderer_*` 함수는 없다. 여는 요청은 Host의 Android 연결층이
   JNI 없이 크레이트의 Kotlin을 부르는 기존 길(FR-7 생성 심)로 간다. 생성 심에 항목을 더해야 하면 그 항목이
   이 요구의 일부다.
+- **런처를 얼리지 않음 ([leader 승인], 2027-01-02).** 웹 화면은 떠 있는 동안 런처 프로세스의 서비스에 묶여 런처가
+  얼지 않게 한다. Android는 화면에 보이지 않는 프로세스를 10초쯤 뒤에 얼리고, 페이지를 주는 서버가 그 안에 있다.
+  이 연결로는 아무것도 오가지 않는다. 대신 웹 화면이 보이는 동안 런처가 계속 돌아 배터리를 더 쓴다. 화면이 닫히면
+  연결도 끊는다.
 - **뒤로 가기.** 웹뷰가 뒤로 갈 기록이 있으면 페이지 안에서 뒤로 가고, 없으면 Activity를 끝내고 `Back`을 보낸다.
 - **수명.** 런처 Activity가 끝나면 웹 화면도 끝나고 `Closed`가 온다. `:web` 프로세스가 죽으면(`onRenderProcessGone`
   이나 프로세스 종료) 런처는 `ProcessGone`을 받고, 런처는 영향을 받지 않는다.
@@ -3884,6 +3899,12 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
    (fr92_android_web_screen_absent_without_the_feature).
 8. `:web` 프로세스가 죽은 화면과 이미 닫힌 화면의 `close()`는 아무것도 하지 않고, `on_closed`는 한 번만 불린다
    (fr92_closing_a_web_screen_that_ended_does_nothing).
+9. 웹 화면이 런처를 덮은 채 15초가 지나도 런처 프로세스가 2초 넘게 멈추지 않고 페이지가 서버의 답을 받는다
+   (fr92_android_the_application_runs_on_behind_a_web_screen).
+10. 페이지가 허용 밖으로 이동하려다 막히면 그 주소가 한 번 알려지고, `target="_blank"` 링크를 누르면 창이 열리지 않은 채
+    `new_window`와 `by_user`가 true로 알려진다. 프레임과 폼이 막힌 것은 알려지지 않는다(fr92_android_a_blocked_link_is_reported).
+11. 핸들러는 다음 프레임에 차례대로 불리고, 핸들러 안에서 화면을 닫을 수 있으며, 닫힘보다 먼저 온 알림은 닫힘 신호보다
+    먼저 전해진다. 쌓이는 알림은 16개를 넘지 않는다(fr92_a_web_screen_reports_what_it_blocked).
 
 
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])

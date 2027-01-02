@@ -31,6 +31,8 @@ static HWND source_window;
 static POINT over;
 static int leaving;
 static IDataObject *files;
+/* The press reached this window, and OLE has asked whether the drag goes on. */
+static volatile LONG pressed;
 static volatile LONG dragging;
 static int status = 2;
 
@@ -101,7 +103,20 @@ static DWORD WINAPI hand(void *unused) {
     mouse(MOUSEEVENTF_MOVE, home);
     Sleep(100);
     mouse(MOUSEEVENTF_LEFTDOWN, home);
-    for (int waited = 0; !dragging && waited < 100; waited++) Sleep(50);
+    for (int waited = 0; !pressed && waited < 100; waited++) Sleep(50);
+    if (!pressed) {
+        HWND under = WindowFromPoint(home);
+        wchar_t name[128] = L"no window";
+        if (under != NULL) GetClassNameW(under, name, 128);
+        printf("file-drag: under the press: %ls\n", name);
+        quit(2, "the press did not reach the window the drag starts from");
+    }
+    /* OLE asks only when the mouse or a key does something, so the hand does not hold still. */
+    for (int waited = 0; !dragging && waited < 100; waited++) {
+        POINT beside = { home.x + (waited % 2 ? 0 : 4), home.y };
+        mouse(MOUSEEVENTF_MOVE, beside);
+        Sleep(50);
+    }
     if (!dragging) quit(2, "the press did not start a drag");
     glide(home, over);
     Sleep(200);
@@ -116,7 +131,8 @@ static DWORD WINAPI hand(void *unused) {
 }
 
 static LRESULT CALLBACK source_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
-    if (message == WM_LBUTTONDOWN && !dragging) {
+    if (message == WM_LBUTTONDOWN && !pressed) {
+        InterlockedExchange(&pressed, 1);
         DWORD effect = DROPEFFECT_NONE;
         HRESULT result = DoDragDrop(files, &drop_source, DROPEFFECT_COPY, &effect);
         int taken = result == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY;
