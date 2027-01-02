@@ -45,6 +45,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // Asked for by a build that proves the executable shapes and wraps Korean with no ICU data
     // file beside it. A failure stops here, before a window, so the build sees it.
     if (runTextSelfCheckIfAsked() == false) return RendererApi.RUN_FAILED
+    // Before anything that lasts is allocated, so the heap never reaches the room the
+    // default would have given it.
+    configureRendererHeap()
     // `Dispatchers.Main` is the window's frame dispatcher, made here on the thread that will
     // draw the window. Installed first, before the Host starts and before any scene exists,
     // because Compose asks what Main is once and keeps the answer, and kotlinx.coroutines on

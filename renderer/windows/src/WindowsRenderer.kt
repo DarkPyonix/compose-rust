@@ -27,6 +27,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // with no ICU data file beside it. A failure stops here, before a window, so the build
     // sees it.
     if (runTextSelfCheckIfAsked() == false) return RendererApi.RUN_FAILED
+    // Before anything that lasts is allocated, so the heap never reaches the room the
+    // default would have given it.
+    configureRendererHeap()
     // The media players: Media Foundation's media engine.
     installWindowsMedia()
     // Web content, in a renderer built with it: WebView2 is loaded at the first `WebView`

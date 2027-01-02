@@ -711,6 +711,11 @@ internal class Win32Window private constructor(
     }
 
     companion object {
+        /** The Skia context a window draws with, on the window's own device. */
+        private fun makeContext(native: Win32NativeWindow): DirectContext =
+            DirectContext.makeDirect3D(native.adapter.rawValue, native.device.rawValue, native.queue.rawValue)
+                .apply { resourceCacheLimit = skiaCacheLimitBytes() }
+
         /** What a caption button asks of the window: 0 minimises, 1 maximises or restores, 2 closes. */
         fun action(which: Int) = Win32Loop.action(which)
 
@@ -746,7 +751,7 @@ internal class Win32Window private constructor(
                 ?: return null
             selectWindow(native.window)
             setCloseDeferred(1)
-            val context = DirectContext.makeDirect3D(native.adapter.rawValue, native.device.rawValue, native.queue.rawValue)
+            val context = makeContext(native)
             val window = Win32Window(native, context, native.measure(), multi = true, frameNanos = frameNanos)
             live[native.window.rawValue.toLong()] = window
             installResizeCallback()
@@ -774,7 +779,7 @@ internal class Win32Window private constructor(
             configureAppCaption(appCaption)
             configureCaptionHeight(captionHeight)
             val native = Win32NativeWindow.open(title, width, height) ?: return null
-            val context = DirectContext.makeDirect3D(native.adapter.rawValue, native.device.rawValue, native.queue.rawValue)
+            val context = makeContext(native)
             if (System.getenv("DXC_PIXEL_COMPARE") == "1") PixelCompare.run(context)
             val measured = native.measure()
             WindowStartReport.windowOpened(measured.width, measured.height, measured.scale)

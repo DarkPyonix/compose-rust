@@ -204,7 +204,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         window.adapter,
         window.device,
         window.queue,
-    )
+    ).apply { resourceCacheLimit = skiaCacheLimitBytes() }
     val measured = window.measure()
     WindowStartReport.windowOpened(measured.width, measured.height, measured.scale)
 
