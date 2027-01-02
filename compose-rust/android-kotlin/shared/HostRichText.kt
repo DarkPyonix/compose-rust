@@ -6,6 +6,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -193,20 +194,36 @@ internal fun HostRichText(
                     )
                 },
             )
-            // A text that may break a token too long for its line anywhere is as narrow as its
-            // widest letter, whatever its tokens are, so a parent that sizes it by the narrowest
-            // width it can take gives it a width it then wraps in. Asked at its own breaks, a
-            // `KeepAll` text would say the width of its longest token, and a 40 letter path in a
-            // narrow column would be laid out wider than the column and cut off.
-            val minContent = resolved.minContentText?.takeIf { input.softWrap }?.let { text ->
-                kotlin.math.ceil(MultiParagraphIntrinsics(text, resolved.style, resolved.minContentPlaceholders, density, fontResolver).minIntrinsicWidth).toInt()
-            }
-            TextShape(resolved, longestWordWidth(input, theme, assets, density, fontResolver), minContent)
+            // The narrowest width is worked out when a parent asks for it and not before: most
+            // texts are never asked, and answering takes another paragraph, and for a text
+            // that keeps its words whole another resolved copy of its string as well. Kept
+            // once worked out, and worked out again when what it read changes.
+            val minContentText = resolved.minContentText?.takeIf { input.softWrap }
+            TextShape(
+                resolved,
+                mayBreakAnywhere = minContentText != null,
+                narrowest = derivedStateOf {
+                    HostRichTextWork.narrowest++
+                    // A text that may break a token too long for its line anywhere is as narrow
+                    // as its widest letter, whatever its tokens are, so a parent that sizes it
+                    // by the narrowest width it can take gives it a width it then wraps in.
+                    // Asked at its own breaks, a `KeepAll` text would say the width of its
+                    // longest token, and a 40 letter path in a narrow column would be laid out
+                    // wider than the column and cut off.
+                    if (minContentText != null) {
+                        kotlin.math.ceil(
+                            MultiParagraphIntrinsics(
+                                minContentText, resolved.style, resolved.minContentPlaceholders, density, fontResolver,
+                            ).minIntrinsicWidth,
+                        ).toInt()
+                    } else {
+                        longestWordWidth(input, theme, assets, density, fontResolver)
+                    }
+                },
+            )
         }
     }
     val resolved = shape.resolved
-    val wordFloor = shape.wordFloor
-    val minContent = shape.minContent
     // A word wider than its line stays whole where CSS keeps it whole. The lines are fitted
     // at the width the node is given, which is the width the Host measured them at, and the
     // text is laid out wide enough for the word, which overflows the node's end.
@@ -283,10 +300,10 @@ internal fun HostRichText(
             text = text,
             modifier = named
                 .then(
-                    if (minContent != null) {
-                        MinContentWidth(minContent)
+                    if (shape.mayBreakAnywhere) {
+                        MinContentWidth(shape.narrowest)
                     } else {
-                        wordFloorModifier(wordFloor, keepWords = !oneLine && LocalInWeightedRow.current && keepsWords(input, resolved))
+                        wordFloorModifier(shape.narrowest, keepWords = !oneLine && LocalInWeightedRow.current && keepsWords(input, resolved))
                     },
                 )
                 .then(if (kept != null) LaidOutAt(kept.layoutWidth) else Modifier),
@@ -301,7 +318,16 @@ internal fun HostRichText(
 }
 
 /** What [HostRichText] works out from a text's input, kept while nothing it read changes. */
-private class TextShape(val resolved: ResolvedText, val wordFloor: Int, val minContent: Int?)
+private class TextShape(
+    val resolved: ResolvedText,
+    /** Whether a token too long for its line breaks anywhere, so no word has a width to keep. */
+    val mayBreakAnywhere: Boolean,
+    /**
+     * The narrowest width the text can take, in pixels: its widest letter where it
+     * [mayBreakAnywhere], and its longest word otherwise, or 0 where it has no such floor.
+     */
+    val narrowest: State<Int>,
+)
 
 /**
  * Counts what [HostRichText] does, so a test can tell a text that was only composed again
@@ -311,8 +337,11 @@ internal object HostRichTextWork {
     /** Compositions of a text, whether or not anything was worked out again. */
     var composed = 0
 
-    /** Times a text's input was resolved and its widths measured. */
+    /** Times a text's input was resolved. */
     var resolved = 0
+
+    /** Times the narrowest width of a text was worked out. */
+    var narrowest = 0
 }
 
 /**
@@ -380,11 +409,11 @@ internal fun keepsWords(input: TextInput, resolved: ResolvedText): Boolean =
  * constraints, so it gets a node that only measures and no draw node at all.
  *
  * The elements compare by value, so a recomposition that hands the same width and the same
- * choice keeps the node it already has instead of building a new one. A node rebuilt on
+ * choice leaves the node as it is, and another width changes it in place. A node rebuilt on
  * every recomposition, and drawn through on every frame, left the graphics memory of a
  * window being resized settling higher than without it.
  */
-internal fun wordFloorModifier(width: Int, keepWords: Boolean): Modifier =
+internal fun wordFloorModifier(width: State<Int>, keepWords: Boolean): Modifier =
     if (keepWords) KeptWordsElement(width) else WordFloorElement(width)
 
 /** Counts the nodes [wordFloorModifier] builds, so a test can tell a kept node from a rebuilt one. */
@@ -400,7 +429,7 @@ internal object WordFloorNodes {
 }
 
 /** A text that is never widened: it measures, and has nothing to clip. */
-private data class WordFloorElement(val width: Int) : ModifierNodeElement<WordFloorNode>() {
+private data class WordFloorElement(val width: State<Int>) : ModifierNodeElement<WordFloorNode>() {
     override fun create() = WordFloorNode(width)
 
     override fun update(node: WordFloorNode) {
@@ -416,7 +445,7 @@ private data class WordFloorElement(val width: Int) : ModifierNodeElement<WordFl
 }
 
 /** A text laid out no narrower than its longest word, clipped where that is wider than its room. */
-private data class KeptWordsElement(val width: Int) : ModifierNodeElement<KeptWordsNode>() {
+private data class KeptWordsElement(val width: State<Int>) : ModifierNodeElement<KeptWordsNode>() {
     override fun create() = KeptWordsNode(width)
 
     override fun update(node: KeptWordsNode) {
@@ -432,7 +461,7 @@ private data class KeptWordsElement(val width: Int) : ModifierNodeElement<KeptWo
 }
 
 /** The floor's measure, without a floor: the text is measured as it is given. */
-private open class WordFloorNode(var width: Int) : Modifier.Node(), LayoutModifierNode {
+private open class WordFloorNode(var width: State<Int>) : Modifier.Node(), LayoutModifierNode {
     override fun onAttach() {
         WordFloorNodes.attached++
     }
@@ -443,7 +472,7 @@ private open class WordFloorNode(var width: Int) : Modifier.Node(), LayoutModifi
     }
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
-        maxOf(width, wholeWordWidth(measurable.minIntrinsicWidth(height)))
+        maxOf(width.value, wholeWordWidth(measurable.minIntrinsicWidth(height)))
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
         measurable.maxIntrinsicWidth(height).coerceAtMost(WIDEST_LINE)
@@ -456,7 +485,7 @@ private open class WordFloorNode(var width: Int) : Modifier.Node(), LayoutModifi
  * may run with the size of the wider text inside it, and clipping to that would clip nothing.
  * A text that fits draws straight through, with no clip.
  */
-private class KeptWordsNode(width: Int) : WordFloorNode(width), DrawModifierNode {
+private class KeptWordsNode(width: State<Int>) : WordFloorNode(width), DrawModifierNode {
     private var clipped = false
     private var shownWidth = 0
 
@@ -466,8 +495,9 @@ private class KeptWordsNode(width: Int) : WordFloorNode(width), DrawModifierNode
     }
 
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
-        val floor = if (constraints.hasBoundedWidth) {
-            maxOf(width, wholeWordWidth(measurable.minIntrinsicWidth(constraints.maxHeight)))
+        // A text that fits on one line has no word wider than its room.
+        val floor = if (constraints.hasBoundedWidth && measurable.maxIntrinsicWidth(constraints.maxHeight) > constraints.maxWidth) {
+            maxOf(width.value, wholeWordWidth(measurable.minIntrinsicWidth(constraints.maxHeight)))
         } else {
             0
         }
@@ -515,13 +545,13 @@ private class LaidOutAt(private val width: Int) : LayoutModifier {
 }
 
 /** The narrowest width of a text that may break anywhere: [width], not its longest token. */
-private class MinContentWidth(private val width: Int) : LayoutModifier {
+private class MinContentWidth(private val width: State<Int>) : LayoutModifier {
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints) =
         measurable.measureText(constraints).let { placeable ->
             layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
         }
 
-    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int = width
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int = width.value
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
         measurable.maxIntrinsicWidth(height).coerceAtMost(WIDEST_LINE)
