@@ -1771,6 +1771,7 @@ Window::new().chrome(Chrome::FullSize)
 - **전달**: Renderer는 창 크기를 Host에 알릴 때 같은 기록에 이 값들을 함께 싣고, 값이 바뀔 때(창 모드, DPI, 최대화) 다시 보냅니다. 추가 전용이고 스키마 해시가 움직입니다. Host 쪽 읽는 방법은 dioxus-compose가 둡니다.
 - **기본 드래그 영역**: `FullSize`에서 창 맨 위 `top` 높이의 띠 가운데 상호작용 위젯이 없는 곳은 창을 끄는 영역입니다(19.2의 드래그 규칙과 같습니다). 애플리케이션은 노드에 `WindowDrag(bool)` 모디파이어를 달아 그 노드를 드래그 영역으로 만들거나(true) 빼낼 수 있습니다(false).
 - **macOS**: 창은 이미 콘텐츠를 타이틀바 아래까지 그리고 타이틀바를 투명하게 둡니다(19.1). 이 모드는 Renderer의 배치 규칙만 바꾼다는 판단이며, 포크의 창 코드 변경이 필요 없음을 테스트로 확인합니다. 필요하다고 드러나면 19.8대로 포크가 먼저입니다.
+- **바의 높이 (이슈 #1302)**: `Window::title_bar_height(dp)`(속성 `WindowTitleBarHeight`, 속성 태그 281, f32, 기본 없음)로 앱이 자기 바의 높이를 알립니다. macOS의 `FullSize` 창에만 쓰입니다. 신호등의 세로 가운데가 그 높이의 가운데에 오고, `WindowSafeArea.top`과 기본 드래그 띠가 그 높이를 따릅니다. `leading`은 그대로입니다. 28dp보다 작거나 고른 타이틀바 모드의 시스템 높이보다 크면 가까운 끝으로 맞춥니다(28은 제안값, 재지 않음). 창 모서리 반경은 바뀌지 않습니다. Windows와 Linux에서는 무시합니다. 창 버튼의 크기와 자리가 그 플랫폼의 것이기 때문입니다(19.5). 공개 API만 씁니다. `[leader 승인, 2026-12-26, 이슈 #1302]`
 
 수용 기준:
 
@@ -1780,6 +1781,7 @@ Window::new().chrome(Chrome::FullSize)
 4. 맨 위 띠의 빈 곳을 끌면 창이 움직이고, 버튼 위에서는 움직이지 않습니다. `WindowDrag(false)`를 단 노드 위에서는 움직이지 않고, `WindowDrag(true)`를 단 노드 위에서는 그 띠 밖이어도 움직입니다.
 5. `FullSize`를 고르지 않은 앱은 지금과 같습니다.
 6. macOS 전체 화면에서는 툴바 띠가 없고 `WindowSafeArea`의 `top`이 0이며, 전체 화면을 나오면 둘 다 돌아옵니다. Kotlin/Native와 GraalVM 창 모두 그렇습니다 `[leader, 2026-12-04, 이슈 #1170]`(fr19_macos_full_screen_drops_the_toolbar_band).
+7. macOS에서 36을 준 창은 신호등의 가운데가 18, `top`이 36입니다. 크기를 바꾸거나 전체 화면을 나온 뒤에도 같습니다. 주지 않으면 지금과 같습니다. Kotlin/Native와 GraalVM 창 모두 그렇습니다(fr19_macos_the_window_buttons_centre_in_the_bar_height).
 
 #### 19.5 창 버튼의 모양은 운영체제가 정합니다
 
@@ -5460,6 +5462,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 - `Row` 안에서 `weight`나 채움 수정자가 없는 `Box`, `Row`, `Column`은 내용 크기(wrap_content)로 측정되고 남은 폭을 가져가지 않습니다.
 - 글자는 가장 긴 단어(한글은 어절)의 폭보다 좁게 줄바꿈되지 않습니다(min-content). 가중치 형제가 남은 폭을 얼마나 요구해도 같습니다. 다만 부모의 경계가 남긴 폭이 가장 긴 단어보다 좁으면 경계가 이깁니다. 그 단어는 한 줄로 남아 끊기지 않고, 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`.
+- 쌓는 축의 최소 크기를 애플리케이션이 말하면(`Row`에서는 `min_width`, `Column`에서는 `min_height`) 채우는 `weight` 자식의 바닥은 최소 내재 크기가 아니라 그 값입니다. `min_width(0.0).weight(1.0)`은 내용과 상관없이 정확한 몫을 받습니다. CSS의 `flex: 1; min-width: 0`, `minmax(0, 1fr)`과 같습니다. 말하지 않으면(`NaN`) 지금처럼 가장 긴 낱말의 너비를 지킵니다. 바닥의 합이 부모보다 크면 부모의 경계가 이기는 규칙은 그대로입니다. 새 레코드는 없습니다. [leader 승인] (darkpyonix leader, 2026-12-28, #1386)
 - `weight`를 가진 `Row`/`Column`(`WeightedStack`)은 `Modifier::clip()`이 지정되지 않은 한 자식을 경계로 암묵적으로 잘라내지 않습니다(이슈 #982, [leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)). 가중치가 없는 `Row`/`Column` 및 Compose 기본값과 일치시켜, 안쪽 여백이 있는 컨테이너의 안쪽 가장자리에 맞닿은 1px 스트로크나 장식이 잘리지 않게 합니다.
 
 수용 기준.
@@ -5467,6 +5470,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 2. 같은 `Row`에서 Column의 폭은 가장 긴 어절의 폭 이상이고, 어떤 줄도 한 글자만 담지 않습니다. 폭 300의 `Row`에 `[Column.weight(1){Text}, 폭 290의 Box]`를 넣어 남은 폭(10)이 가장 긴 어절보다 좁으면, Column의 폭은 10이고 그 어절은 한 줄에 남아 끊기지 않으며 그림은 Column의 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr70_weighted_text_keeps_room_for_the_longest_word). 측정 호출은 부모의 경계가 아니라 가장 긴 어절을 포함한 전체 폭을 답하고, 그 어절은 경계를 넘칩니다(CSS `overflow-wrap: normal`). 경계에서 잘리는 것은 가중치를 받은 `Row` 안에서 그려지는 `Text`뿐입니다 `[leader, 2026-12-11, 이슈 #1107, #1171]`.
 3. FR-61의 기존 시험은 그대로 통과합니다.
 4. 테두리와 `PaddingEach(20, 16, 20, 16)`을 가진 `Box` 안의 `Row` -> `Column(Weight(1))` -> `Canvas`에서 `x = 0` 위치의 1px 스트로크가 잘리지 않고 `Padding(16) + Spacer(4)` 구성과 픽셀 단위로 일치합니다(`PaddingXyWeightedClipTest`, `fr70_padding_xy_slot_order`).
+5. 폭 300의 `Row`에 `weight(1)`과 `min_width(0)`인 자식 둘을 넣고 하나에 폭 250의 내용을 담으면 둘 다 150입니다. `min_width(80)`이면 바닥이 80이고, 말하지 않으면 지금과 같습니다. `Column`의 `min_height`도 같습니다(`fr70_a_stated_minimum_replaces_the_longest_word`). [leader 승인] (darkpyonix leader, 2026-12-28, #1386)
 
 시험 이름은 `fr70_`로 시작합니다.
 
@@ -6898,6 +6902,7 @@ Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
     - macOS(Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 0.811 ms, 없을 때 0.148 ms다. 차이는 0.662 ms로 30 fps 프레임의 1.99%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.11 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_macos`). 복사 경로였던 2026-12-13에는 차이가 9.758 ms(29.3%)였다.
     - iOS(시뮬레이터 iPhone 16, iOS 26.5, Apple silicon Mac, 디버그 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 1.837 ms, 없을 때 0.193 ms다. 차이는 1.644 ms로 4.94%이고, 예산 안이다. 그중 그림을 받는 데 0.632 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_ios`). 시뮬레이터는 영상을 CPU로 디코딩하므로 기계가 바쁘면 숫자가 크게 오른다. 시뮬레이터가 부팅 중이던 같은 날의 다른 실행에서는 차이가 9.175 ms였고 그중 4.151 ms가 그림을 받는 시간이었다.
     - Linux(CI x64 가상 기계, 디버그 Kotlin/Native 시험 바이너리, 2026-12-28, 복사 없는 경로): 영상이 있을 때 프레임당 0.779 ms, 없을 때 0.199 ms다. 차이는 0.579 ms로 30 fps 프레임의 1.74%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.077 ms가 든다. 75프레임을 쟀다(`fr96_video_frame_cost_is_recorded_linux`). 앞선 실행에서는 0.494 ms였고, 복사 경로였던 2026-12-27에는 7.944 ms였다.
+    - Windows(CI x64 가상 기계, 디버그 Kotlin/Native 시험 바이너리, 2026-12-28, 복사 없는 경로): 영상이 있을 때 프레임당 2.788 ms, 없을 때 0.143 ms다. 차이는 2.645 ms로 30 fps 프레임의 7.94%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.041 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_windows`). 색 변환은 미디어 스레드가 하고 한 장에 평균 1.702 ms가 들며, 이 차이에 들지 않는다. 고치기 전의 CI 실행에서는 3.9~4.9 ms였다.
     - Apple 대상(macOS, iOS)의 복사 없는 경로(`Agreed`, 이슈 #1230, 구현됨, 실제 화면 확인 전, [leader, 2026-12-14]): 영상 출력에서 IOSurface 기반 BGRA 버퍼를 받아, 그 메모리를 복사하지 않고 Skia 그림으로 넘기고, `ImageBitmap`을 거치지 않고 Skia 캔버스에 바로 그린다. Renderer는 픽셀을 CPU로 복사하지 않는다. GPU로 올리는 일은 Skia가 한다. 2026-12-13에 정했던 Metal 텍스처로 감싸는 경로를 이 경로가 대신한다. 이유는 측정이다(macOS, Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 1080p30, 2026-12-14). 영상 없는 같은 화면보다 프레임당 더 드는 시간이, Metal 표면에 그릴 때 지금 경로는 2.74 ms이고 이 경로는 1.51 ms다(GPU를 기다리는 flush로는 3.78 ms와 1.65 ms). 지금 경로에는 복사가 셋 있었다: `memcpy` 0.90 ms, `Image.makeRaster` 0.74 ms, `toComposeImageBitmap()` 안의 비트맵 복사 약 0.9 ms. `ImageBitmap`은 그림을 비트맵으로 다시 복사하므로 GPU 그림을 `ImageBitmap`으로 넘기면 CPU로 되읽힌다. 감싼 텍스처는 Skia의 올리기(많아야 약 1.4 ms)만 더 줄이는데, skiko가 드러내지 않는 promise image가 있어야 한다. GPU 그림은 자기 컨텍스트의 스레드에서 만들고 해제해야 하는데, iOS의 그리기는 별도 큐에서 돌고 Kotlin/Native는 Skia 객체를 정리 스레드에서 해제하기 때문이다. 그러려면 포크에서 skiko의 C++ 절반을 Apple 대상 셋에 대해 빌드해야 한다. 감싼 Metal 텍스처 경로는 이 경로로도 예산을 넘는 대상이 있을 때만 별도 항목으로 연다. 수용 기준은 단언을 바꾸지 않은 `fr96_video_frame_cost_is_recorded_macos`와 `fr96_video_frame_cost_is_recorded_ios`가 통과하고 그 숫자가 이 항목에 적히는 것, `fr96_video_draws_decoded_frames`가 두 대상에서 그대로 통과하는 것이다. 1080p 영상은 macOS와 iOS의 실제 화면에서 손으로도 확인한다.
 14. 와이어의 위젯, 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩된다. 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(`fr96_media_records_round_trip`).
 15. 재생 중인 노드가 미디어 키의 재생/멈춤으로 멈추고 `MediaStateChanged(Paused)`가 오며, OS의 지금 재생 중 정보에 제목과 길이가 있다(`fr96_media_keys_and_now_playing`). OS 쪽 표시는 대상마다 손으로도 확인한다.
@@ -7350,7 +7355,7 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 |---|---|---|---|
 | NFR-1 | JVM 불필요 | 배포물에 JRE가 없고, `java`가 없는 머신에서 실행됨 | Agreed |
 | NFR-2 | 웹뷰는 쓸 때만 | `WebView`(FR-92)와 웹뷰 연결 코드는 Cargo 기능 `webview`(기본 꺼짐)를 켠 앱에만 빌드되고 링크되며, 켠 앱도 웹뷰 라이브러리(WKWebView, WebView2, WebKitGTK)는 첫 `WebView` 노드가 만들어질 때 불러옴(INTENT C1, 소유자 2026-11-27, [leader, 2026-11-29]). 2026-12-04에 옛 NFR-2("코어 웹뷰 불필요")를 이 문장이 한 번에 대신했다([leader, 2026-12-04]). 데스크톱 렌더러 자산은 웹뷰 있음과 없음 두 벌이다(FR-92) | Agreed |
-| NFR-3 | 데스크톱 무게 | 빈 창 < 56MB(OS별 지표는 아래), 배포 용량 < 100MB. 측정 기준과 근거는 §5.2. 한도는 56MB 그대로이고, 지표와 상태는 OS별이다 ([leader, 2026-11-22]). **macOS**: 지표 physical footprint. 충족. Kotlin/Native 렌더러의 값은 35.1~39MB이고 `docs/platforms.md`의 "빈 창 하나가 쓰는 메모리"가 적고 있다. **Windows**: 지표 private working set. 충족. +60초 18.8MiB, +10초 19.9MiB. CI 러너의 WARP(소프트웨어 D3D12) 어댑터에서 잰 값이고 실행 45010220308이 근거다. **Linux**: 지표 PSS. CI에서는 판정하지 않음. Xvfb 위의 Mesa 소프트웨어 GL(llvmpipe)에서 +60초 81.1MiB, +10초 82.3MiB이고 실행 45010220308이 근거다. 소프트웨어 GL이 약 40MiB이고 나머지는 중앙값에서 약 41MiB다. 하드웨어 GPU를 쓰는 Linux의 판독은 소유자 항목이다(DarkPyonix/darkpyonix#141) | Agreed |
+| NFR-3 | 데스크톱 무게 | 빈 창 < 56MB(OS별 지표는 아래), 배포 용량 < 100MB. 측정 기준과 근거는 §5.2. 한도는 56MB 그대로이고, 지표와 상태는 OS별이다 ([leader, 2026-11-22]). **macOS**: 지표 physical footprint. 충족. Kotlin/Native 렌더러의 값은 35.1~39MB이고 `docs/platforms.md`의 "빈 창 하나가 쓰는 메모리"가 적고 있다. **Windows**: 지표 private working set. 충족. +60초 18.8MiB, +10초 19.9MiB. CI 러너의 WARP(소프트웨어 D3D12) 어댑터에서 잰 값이고 실행 45010220308이 근거다. **Linux**: 지표 PSS. CI에서는 판정하지 않음. Xvfb 위의 Mesa 소프트웨어 GL(llvmpipe)에서 +60초 81.1MiB, +10초 82.3MiB이고 실행 45010220308이 근거다. 소프트웨어 GL이 약 40MiB이고 나머지는 중앙값에서 약 41MiB다. 하드웨어 GPU를 쓰는 Linux의 판독은 소유자 항목이다(DarkPyonix/darkpyonix#141) macOS 창이 5초 동안 새로 그릴 것이 없으면 렌더러는 GPU 캐시와 빈 힙을 한 번 돌려준다. 글자 커서의 깜빡임은 그릴 것으로 세지 않는다 ([leader 승인] (darkpyonix leader, 2026-12-26, #1305)). | Agreed |
 | NFR-4 | 플랫폼 | macOS, Windows, Linux 데스크톱, iOS, Android, Web(wasm). Android와 Web의 경계는 PR-5, PR-6 참조. **2026-09-22 충족으로 적었던 기록**: 같은 샘플을 macOS와 iOS 시뮬레이터와 Android 에뮬레이터와 Chromium에서 띄워 같은 화면이 나오는 것을 확인했고, Linux와 Windows는 CI가 빌드하고 스모크 테스트를 돌립니다. **2026-11-21에 `Done`에서 `Agreed`로 되돌렸습니다([leader, 2026-11-21]).** 이 기록이 스스로 적듯 Linux와 Windows는 빌드와 스모크 테스트까지이고, 같은 화면을 확인한 기록이 없습니다. 또 macOS의 확인은 데스크톱 렌더러가 Kotlin/Native 정적 렌더러로 바뀌기(NFR-14, 2026-10-04) 전의 렌더러로 한 것입니다 | Agreed |
 | NFR-5 | 개발 경험 | Renderer는 JVM 개발 셸에서 hot reload와 `@Preview`로 작업 가능. native-image 빌드는 개발 루프에 필요 없음. 새 머신의 준비 상태를 `scripts/setup-check.sh` 한 번으로 확인 가능 | Agreed |
 | NFR-6 | 안정 API만 사용 | `@InternalComposeUiApi`, `@ExperimentalComposeUiApi` 의존을 금지하거나, 쓰더라도 어댑터 한 파일에 격리하고 버전 핀을 둠. **2026-09-22 충족으로 적었던 기록**: 실험 API를 쓰는 파일은 `web/src/main.kt` 하나이고 `@OptIn`이 그 자리에 붙어 있습니다. **2026-11-21에 `Done`에서 `Agreed`로 되돌렸습니다([leader, 2026-11-21]).** 지금 `renderer/desktop/src`에서만 Compose의 실험 또는 내부 API 표시(`@ExperimentalComposeUiApi`, `@ExperimentalTextApi`, `@InternalComposeUiApi`)를 쓰는 파일이 15개이고(2026-11-21에 그 세 이름으로 grep), 어댑터 한 파일에 모여 있지 않습니다. 그래서 2026-09-22의 근거는 더 이상 맞지 않습니다 | Agreed |

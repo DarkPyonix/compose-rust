@@ -21,9 +21,9 @@ install_line="$(printf '%s\n' "$code" | grep -n 'init.d/dxc-maven-central-mirror
 build_line="$(printf '%s\n' "$code" | grep -n 'build-sample-apks.sh' | head -1 | cut -d: -f1)"
 
 [ -n "$install_line" ]; check $? "the Android sample job installs the mirror init script"
-printf '%s\n' "$code" | grep -q 'renderer/scripts/maven-central-mirror.gradle'
+printf '%s\n' "$code" | grep >/dev/null -c 'renderer/scripts/maven-central-mirror.gradle'
 check $? "it installs the repository's renderer/scripts/maven-central-mirror.gradle"
-printf '%s\n' "$code" | grep -qE 's#@MIRROR@#https://maven-central\.storage-download\.googleapis\.com/maven2/?#'
+printf '%s\n' "$code" | grep >/dev/null -cE 's#@MIRROR@#https://maven-central\.storage-download\.googleapis\.com/maven2/?#'
 check $? "it fills in Google's mirror of Maven Central"
 [ -n "$install_line" ] && [ -n "$build_line" ] && [ "$install_line" -lt "$build_line" ]
 check $? "it installs the init script before the APKs are built"

@@ -31,7 +31,7 @@ fail() { echo "fr53-ios-windows-check.sh: $*" >&2; exit 1; }
 [[ "$(plutil -extract UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes raw "$app/Info.plist" 2>/dev/null)" == true ]] ||
     fail "$app/Info.plist does not turn on UIApplicationSupportsMultipleScenes"
 plutil -extract NSUserActivityTypes json -o - "$app/Info.plist" 2>/dev/null |
-    grep -q '"dev.darkpyonix.composerust.window"' ||
+    grep >/dev/null -c '"dev.darkpyonix.composerust.window"' ||
     fail "$app/Info.plist does not name dev.darkpyonix.composerust.window under NSUserActivityTypes"
 
 devices="$(xcrun simctl list devices available | grep -E '^ +.*\([0-9A-F-]{36}\)' || true)"

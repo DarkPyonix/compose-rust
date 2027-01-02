@@ -129,6 +129,17 @@ jobs:
 
       - uses: ./.github/actions/maven-mirror
 
+      - name: Measure what macOS takes back of freed memory
+        # The renderer asks for it when an application is idle. This job is the one that runs on
+        # the oldest and on the newest macOS there is a runner for.
+        if: runner.os == 'macOS'
+        run: |
+          clang -O2 -Wall -Werror .github/scripts/macos-malloc-relief.c -o "$RUNNER_TEMP/malloc-relief"
+          {
+            echo "### malloc_zone_pressure_relief on macOS $(sw_vers -productVersion), $(uname -m)"
+            for case in 0 1 2 3; do "$RUNNER_TEMP/malloc-relief" "$case"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy

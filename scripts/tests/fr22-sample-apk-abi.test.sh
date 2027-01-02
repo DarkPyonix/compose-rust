@@ -104,7 +104,7 @@ fi
 if [[ ! -f "$good/out/phone-android-arm64-v8a.apk" ]]; then
     fail "fr22_apk_carries_the_arm64_host_library: no phone-android-arm64-v8a.apk was published" \
         "published: $(ls "$good/out" 2>/dev/null | tr '\n' ' ')"
-elif ! unzip -Z1 "$good/out/phone-android-arm64-v8a.apk" | grep -qx 'lib/arm64-v8a/libmain.so'; then
+elif ! unzip -Z1 "$good/out/phone-android-arm64-v8a.apk" | grep >/dev/null -cx 'lib/arm64-v8a/libmain.so'; then
     fail "fr22_apk_carries_the_arm64_host_library: the published APK lost its arm64 libmain.so"
 fi
 

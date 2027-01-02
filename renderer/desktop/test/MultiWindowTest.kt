@@ -97,6 +97,12 @@ private class MwWindow(
     }
 
     var minimumSize: Pair<Float, Float>? = null
+    var shownTitleBarHeight: Float? = null
+
+    override fun setTitleBarHeight(height: Float?) {
+        calls += "setTitleBarHeight"
+        shownTitleBarHeight = height
+    }
 
     override fun setMinimumSize(width: Float, height: Float) {
         calls += "setMinimumSize"
@@ -621,6 +627,23 @@ class MultiWindowTest {
         assertEquals(1, fake.calls.count { it == "setContentSize" })
         h.batch(Mutation.SetProp(1, PropertyKind.WindowTitle, text("New")))
         assertEquals("New", fake.shownTitle)
+    }
+
+    @Test
+    fun fr19_window_title_bar_height_reaches_a_full_size_window_only() {
+        fun height(value: Float) = PropertyKind.WindowTitleBarHeight to PropertyValue.Float(value)
+        val fullSize = PropertyKind.WindowChrome to PropertyValue.Integer(3)
+        val h = MwHarness(listOf(setWindow()) + window(1, fullSize, height(36f)) + window(2, height(36f)))
+        val fake = h.backend.windowFor(1)
+        assertEquals(36f, fake.config.titleBarHeight, "the window opens with it")
+        assertEquals(null, h.backend.windowFor(2).config.titleBarHeight, "another chrome has no such bar")
+        assertFalse(fake.calls.contains("setTitleBarHeight"))
+
+        h.batch(Mutation.SetProp(1, PropertyKind.WindowTitleBarHeight, PropertyValue.Float(44f)))
+        assertEquals(44f, fake.shownTitleBarHeight)
+        h.batch(Mutation.SetProp(1, PropertyKind.WindowTitleBarHeight, PropertyValue.Float(0f)))
+        assertEquals(null, fake.shownTitleBarHeight, "no height is the system's")
+        assertTrue(h.errors().isEmpty())
     }
 
     @Test
