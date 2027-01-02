@@ -1,11 +1,16 @@
 package dev.darkpyonix.composerust.android
 
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Choreographer
+import android.view.PixelCopy
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
@@ -46,6 +51,7 @@ import java.util.zip.CRC32
 import java.util.zip.DeflaterOutputStream
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // The wire tags of the kinds, written out: the generated enum's positions are not the tags.
 private const val PNG = 1
@@ -199,7 +205,8 @@ class ImageProbeActivity : ComponentActivity() {
 
     /**
      * One picture that plays once, in view in one place and out of view in another. The first
-     * plays to its end and says so once; the second, which stands still, says nothing.
+     * plays to its end and says so once; the second, which stands still, says nothing. What the
+     * window shows agrees: the first has left the red it starts with, and the second has not.
      */
     suspend fun fr16_8_1_two_places_play_one_picture_apart() {
         // Android plays no animated picture before API 28.
@@ -222,12 +229,36 @@ class ImageProbeActivity : ComponentActivity() {
         delay(500)
         check(seenEnded == 1, "the place in view plays to its end once ($seenEnded)")
         check(unseenEnded == 0, "the place out of view does not end ($unseenEnded)")
+        val (seen, unseen) = shownBy(compose, places = 2)
+        check(near(seen, Color.Blue), "the place in view stops on the last frame ($seen)")
+        check(near(unseen, Color.Red), "the place out of view still shows the first frame ($unseen)")
+    }
+
+    private fun near(one: Color, other: Color): Boolean =
+        abs(one.red - other.red) < 0.05f && abs(one.green - other.green) < 0.05f && abs(one.blue - other.blue) < 0.05f
+
+    /** The colour in the middle of each [Place] of a column of [places], read from the window's own picture. */
+    private suspend fun shownBy(column: View, places: Int): List<Color> {
+        val side = (PLACE.value * resources.displayMetrics.density).roundToInt()
+        val (left, top) = IntArray(2).also(column::getLocationInWindow)
+        val picture = Bitmap.createBitmap(side, side * places, Bitmap.Config.ARGB_8888)
+        val result = suspendCancellableCoroutine<Int> { continuation ->
+            PixelCopy.request(
+                window,
+                Rect(left, top, left + side, top + side * places),
+                picture,
+                { continuation.resume(it) },
+                Handler(Looper.getMainLooper()),
+            )
+        }
+        check(result == PixelCopy.SUCCESS, "the window's picture is read ($result)")
+        return List(places) { Color(picture.getPixel(side / 2, side * it + side / 2)) }
     }
 
     @Composable
     private fun Place(picture: AnimatedPicture, visible: Boolean, onFinished: () -> Unit) {
         val player = picture.rememberPlayer(AnimationRun(ImagePlayback.Once, reducedMotion = false, visible = visible), onFinished)
-        Canvas(Modifier.size(40.dp)) { with(player) { drawFrame(ContentScale.Fit) } }
+        Canvas(Modifier.size(PLACE)) { with(player) { drawFrame(ContentScale.Fit) } }
     }
 
     /**
@@ -285,6 +316,9 @@ class ImageProbeActivity : ComponentActivity() {
 
     companion object {
         const val LARGE = 8000
+
+        /** The side of a [Place]. */
+        private val PLACE = 40.dp
 
         /** A PNG of [side] pixels a side in two colours, one bit a pixel, so it is made without its pixels. */
         private fun largePng(side: Int): ByteArray {
