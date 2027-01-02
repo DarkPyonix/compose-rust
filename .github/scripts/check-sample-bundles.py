@@ -164,25 +164,29 @@ def elf_references(data):
 
 MACHO_LOADS = {0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023}
 MACHO_RPATH = 0x8000001C
+# LC_DYLD_INFO and LC_DYLD_INFO_ONLY, the format before chained fixups.
+MACHO_OLD_FIXUPS = {0x22, 0x80000022}
 
 
 def macho_references(data):
-    """(libraries, rpaths) from a Mach-O file, every architecture of a universal one."""
+    """(libraries, rpaths, whether it has the old fixup format) from a Mach-O file, every
+    architecture of a universal one."""
     magic = data[:4]
     if magic in (b"\xca\xfe\xba\xbe",):
         count, = struct.unpack_from(">I", data, 4)
-        libraries, rpaths = [], []
+        libraries, rpaths, old_fixups = [], [], False
         for index in range(count):
             _cpu, _sub, offset, size, _align = struct.unpack_from(">iiIII", data, 8 + index * 20)
             more = macho_references(data[offset:offset + size])
             libraries += more[0]
             rpaths += more[1]
-        return libraries, rpaths
+            old_fixups = old_fixups or more[2]
+        return libraries, rpaths, old_fixups
     if magic not in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
         raise ValueError("not a Mach-O file")
     ncmds, _size = struct.unpack_from("<II", data, 16)
     at = 32 if magic == b"\xcf\xfa\xed\xfe" else 28
-    libraries, rpaths = [], []
+    libraries, rpaths, old_fixups = [], [], False
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from("<II", data, at)
         if cmd in MACHO_LOADS or cmd == MACHO_RPATH:
@@ -190,8 +194,9 @@ def macho_references(data):
             raw = data[at + name_offset:at + cmdsize]
             name = raw.split(b"\0", 1)[0].decode("utf-8", "replace")
             (rpaths if cmd == MACHO_RPATH else libraries).append(name)
+        old_fixups = old_fixups or cmd in MACHO_OLD_FIXUPS
         at += cmdsize
-    return libraries, rpaths
+    return libraries, rpaths, old_fixups
 
 
 def pe_imports(data):
@@ -237,7 +242,10 @@ def reference_problems(label, data, platform):
     problems = []
     try:
         if platform == "macos":
-            libraries, rpaths = macho_references(data)
+            libraries, rpaths, old_fixups = macho_references(data)
+            if old_fixups:
+                problems.append(f"{label} is linked with the old fixup format, which keeps its constant data "
+                                f"in memory: build it with MACOSX_DEPLOYMENT_TARGET=13.0")
             for library in libraries:
                 if not library.startswith(MACHO_SYSTEM):
                     problems.append(f"{label} loads {library}, which is not part of macOS")

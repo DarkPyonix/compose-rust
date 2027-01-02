@@ -409,6 +409,9 @@ jobs:
       - name: Build every sample against it
         env:
           SAMPLES: ${{ inputs.samples }}
+          # The lowest macOS the samples' Info.plist names. rustc's own default is 11.0, and a
+          # program linked for that keeps its constant data in memory.
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
         # A sample that does not build is skipped rather than allowed to end the run. The
         # point of this workflow is to put programs in front of people, and one sample
         # failing to compile on one platform is not a reason to ship none of the other ten

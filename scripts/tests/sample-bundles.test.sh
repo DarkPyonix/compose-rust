@@ -79,7 +79,7 @@ def elf(needed, runpath=None):
     return out + strings
 
 
-def macho(libraries, rpaths=()):
+def macho(libraries, rpaths=(), old_fixups=False):
     commands = b""
     for kind, name in [(0xC, n) for n in libraries] + [(0x8000001C, n) for n in rpaths]:
         body = name.encode() + b"\0"
@@ -90,7 +90,10 @@ def macho(libraries, rpaths=()):
         else:
             command = struct.pack("<III", kind, size, 12)
         commands += (command + body).ljust(size, b"\0")
-    count = len(libraries) + len(rpaths)
+    # How its pointers are filled in: chained fixups, or the older format's LC_DYLD_INFO_ONLY.
+    commands += struct.pack("<12I", 0x80000022, 48, *[0] * 10) if old_fixups else \
+        struct.pack("<4I", 0x80000034, 16, 0, 0)
+    count = len(libraries) + len(rpaths) + 1
     return struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, count, len(commands), 0, 0) + commands
 
 
@@ -290,7 +293,7 @@ else:
     libraries = ["/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"]
     if fault == "absolute-renderer":
         libraries.append("/Users/runner/work/renderer/lib/libcompose_rust_renderer.dylib")
-    exe = macho(libraries)
+    exe = macho(libraries, old_fixups=fault == "old-fixups")
     tarball(artifacts / f"demo-{target}.tar.gz", "demo/sample-demo", exe)
     info = {
         "CFBundleIdentifier": "dev.example.wrong" if fault == "wrong-identifier" else "dev.example.samples.demo",
@@ -464,6 +467,8 @@ run_case fr22_6_5_a_missing_deb_fails linux-x64 missing-deb fail \
     "::error title=Format missing::sample-demo has no .deb for linux-x64"
 run_case fr22_6_5_a_missing_flatpak_fails linux-x64 missing-flatpak fail \
     "::error title=Format missing::sample-demo has no .flatpak for linux-x64"
+run_case nfr3_an_executable_that_keeps_its_constant_data_in_memory_fails macos-aarch64 old-fixups fail \
+    "demo-macos-aarch64.app.zip:sample-demo is linked with the old fixup format"
 run_case fr22_6_5_a_missing_pkg_fails macos-aarch64 missing-pkg fail \
     "::error title=Format missing::sample-demo has no .pkg for macos-aarch64"
 run_case fr22_6_5_a_renderer_library_in_the_deb_fails linux-x64 extra-file fail "holds usr/lib/sample-demo/libskiko.so"

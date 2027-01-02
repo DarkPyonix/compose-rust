@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The macOS packager says when an application keeps its constant data in memory
+
+An executable built with rustc's default, macOS 11.0, holds its constant data in memory for as long as it runs. `package-macos` warns about one and names the setting, `MACOSX_DEPLOYMENT_TARGET`, and the README says where an application puts it. The samples are built with it (#1393).
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).

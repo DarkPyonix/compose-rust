@@ -302,6 +302,35 @@ class IconWarning(unittest.TestCase):
         self.assertIn("512 pixels wide", err.getvalue())
 
 
+class FixupFormat(unittest.TestCase):
+    """Runs anywhere: otool's answer is given."""
+
+    def warning(self, command, minimum="13.0"):
+        err = io.StringIO()
+        answer = mock.Mock(stdout=f"Load command 4\n      cmd {command}\n  cmdsize 48\n")
+        with mock.patch.object(bundle, "run", return_value=answer), contextlib.redirect_stderr(err):
+            bundle.warn_of_old_fixups(Path("target/release/app"), minimum)
+        return err.getvalue()
+
+    def test_nfr3_the_old_fixup_format_is_named_with_what_to_set(self):
+        for command in ("LC_DYLD_INFO_ONLY", "LC_DYLD_INFO"):
+            self.assertIn("MACOSX_DEPLOYMENT_TARGET=13.0", self.warning(command))
+        self.assertIn("MACOSX_DEPLOYMENT_TARGET=14.0", self.warning("LC_DYLD_INFO_ONLY", "14.0"))
+
+    def test_nfr3_chained_fixups_and_an_application_for_an_older_macos_are_left_alone(self):
+        self.assertEqual(self.warning("LC_DYLD_CHAINED_FIXUPS"), "")
+        self.assertEqual(self.warning("LC_DYLD_INFO_ONLY", "11.0"), "")
+
+    @unittest.skipUnless(sys.platform == "darwin", "links with Xcode's tools")
+    def test_nfr3_the_deployment_target_decides_the_format_a_program_is_linked_with(self):
+        directory = scratch(self, "packager-fixups-")
+        source = "int a; int *table[] = {&a}; int main(void) { return table[0] != &a; }"
+        for target, old in (("11.0", True), ("13.0", False)):
+            executable = directory / target
+            compile_c(source, executable, f"-mmacosx-version-min={target}")
+            self.assertIs(bundle.has_old_fixups(executable), old, target)
+
+
 class PkgCommandTests(unittest.TestCase):
     """Cross-platform tests for `bundle.pkg`, `bundle.verify_pkg` and the `pkg` CLI subcommand."""
 
