@@ -46,6 +46,17 @@ if [[ "$ours" != "$expected" ]]; then
     fail "test-windows.sh and compose-rust/build.rs link different libraries (< the tests, > the Host):"
     diff <(echo "$ours") <(echo "$expected") | grep '^[<>]'
 fi
+# The kit carries those libraries and no others. skiko's own half is copied apart from Skia's.
+built="$({ echo skiko-bridges; sed -n '/^skia_libraries=($/,/^)$/p' "$scripts/build-windows.sh" |
+    sed '1d;$d' | tr -s ' ' '\n' | grep .; } | sort)"
+[[ "$built" == "$(list skia_libraries)" ]] || {
+    fail "build-windows.sh puts other Skia libraries in the kit (<) than an application links (>):"
+    diff <(echo "$built") <(list skia_libraries) | grep '^[<>]'
+}
+# What no renderer reaches stays out: Skia's Lottie player and the backends it is not drawn with.
+for unused in skottie sksg jsonreader dawn graphite; do
+    if grep -q "$unused" <<< "$built"; then fail "the Windows kit carries $unused, which nothing uses"; fi
+done
 for library in native/dxc-windows-native.lib native/dxc-windows-static-ucrt.lib \
     gcc/libstdc++.a gcc/libgcc.a gcc/libgcc_eh.a gcc/libwinpthread.a; do
     grep -Fq "$library" "$script" || fail "test-windows.sh does not link the kit's $library"
