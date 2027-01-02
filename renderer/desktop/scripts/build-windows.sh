@@ -280,8 +280,19 @@ fi
     echo "save"
     echo "end"
 } | "$llvm_ar" -M)
+# Only the libraries an application links. Skia's distribution carries others as well, its Lottie
+# player and its Graphite and Dawn backends among them, which nothing refers to and
+# which were 74 MB of the 187 in this directory.
+skia_libraries=(
+    skresources skparagraph skia skia_ganesh_ext raw_ptr allocator_core allocator_base icu svg
+    skshaper skunicode_core skunicode_icu harfbuzz skcms libpng zlib libjpeg libwebp
+    libwebp_sse41 wuffs expat d3d12allocator spirv_cross bentleyottmann
+)
+rm -f -- "$OUT_DIR"/skiko/*.lib
 cp "$SKIKO_OUT/skiko-bridges.lib" "$OUT_DIR/skiko/"
-cp "$SKIKO_OUT"/skia/*.lib "$OUT_DIR/skiko/"
+for library in "${skia_libraries[@]}"; do
+    cp "$SKIKO_OUT/skia/$library.lib" "$OUT_DIR/skiko/"
+done
 
 # 6. A static library missing an entry point links fine and fails at run time, so the two
 # boundary symbols are checked here rather than in the application that links it.
