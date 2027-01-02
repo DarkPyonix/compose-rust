@@ -1240,8 +1240,13 @@ mod tests {
                 .collect()
         }
 
-        /// Sends an event and keeps what came back.
-        fn dispatch(&mut self, node_id: u32, handler_id: u64, payload: EventPayload<'_>) {
+        /// Sends an event, keeps what came back and returns it.
+        fn dispatch(
+            &mut self,
+            node_id: u32,
+            handler_id: u64,
+            payload: EventPayload<'_>,
+        ) -> Vec<u8> {
             self.encode(node_id, handler_id, payload);
             let batch = self
                 .host
@@ -1250,10 +1255,11 @@ mod tests {
                 .0
                 .to_vec();
             self.absorb(&batch);
+            batch
         }
 
-        /// Presses what a person would read as this label.
-        fn press(&mut self, label: &str) {
+        /// Presses what a person would read as this label, and returns what came back.
+        fn press(&mut self, label: &str) -> Vec<u8> {
             let node_id = *self
                 .texts
                 .iter()
@@ -1261,7 +1267,7 @@ mod tests {
                 .map(|(node_id, _)| node_id)
                 .unwrap_or_else(|| panic!("the screen has nothing labelled {label}"));
             let handler = self.handler_of(node_id, PropertyKind::OnClick);
-            self.dispatch(node_id, handler, EventPayload::Clicked);
+            self.dispatch(node_id, handler, EventPayload::Clicked)
         }
 
         /// Presses the button that carries this glyph and no label, which is what the
@@ -1642,12 +1648,34 @@ mod tests {
         screen.send("tell me about streaming");
         let normal = screen.settle();
 
-        // The radio buttons are the only ones on the screen and they are declared in the
-        // order the lengths are listed, so the first of them is Brief.
+        // The radio buttons arrive when the settings sheet opens. They are the only ones on
+        // the screen and they are declared in the order the lengths are listed, so the
+        // first of them is Brief.
         let mut screen = Screen::new();
         screen.open_window();
-        let brief_button = screen.nodes_of(WidgetKind::RadioButton)[0];
-        let handler = screen.handler_of(brief_button, PropertyKind::OnValueChange);
+        let opened = screen.press("Assistant settings");
+        let opened = decode_batch(&opened).expect("the settings did not decode");
+        let brief_button = opened
+            .iter()
+            .find_map(|mutation| match mutation {
+                Mutation::Create {
+                    node_id,
+                    widget: WidgetKind::RadioButton,
+                } => Some(*node_id),
+                _ => None,
+            })
+            .expect("the settings have no reply length");
+        let handler = opened
+            .iter()
+            .find_map(|mutation| match mutation {
+                Mutation::SetProp {
+                    node_id,
+                    property: PropertyKind::OnValueChange,
+                    value: PropertyValue::Integer(id),
+                } if *node_id == brief_button => Some(*id as u64),
+                _ => None,
+            })
+            .expect("the reply length declared no handler");
         screen.dispatch(brief_button, handler, EventPayload::ValueChanged(1.0));
         screen.send("tell me about streaming");
         let brief = screen.settle();

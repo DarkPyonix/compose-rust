@@ -3542,7 +3542,7 @@ pub(crate) struct ModalScope {
 }
 
 /// A modal. Compose's `Dialog`, kept in the tree and opened by `open`, so its enter and
-/// exit belong to the Renderer.
+/// exit belong to the Renderer. Its content is composed only while `open` is true.
 pub(crate) fn Dialog(open: bool) -> ModalScope {
     ModalScope {
         modifier: Modifier::new(),
@@ -3562,7 +3562,8 @@ pub(crate) fn Dialog(open: bool) -> ModalScope {
 }
 
 /// A surface that slides in from the edge the Renderer chooses. Compose's
-/// `ModalBottomSheet`, without a promise about which edge.
+/// `ModalBottomSheet`, without a promise about which edge. Its content is composed only
+/// while `open` is true.
 pub(crate) fn Sheet(open: bool) -> ModalScope {
     ModalScope {
         modifier: Modifier::new(),
@@ -3709,7 +3710,11 @@ impl ModalScope {
                 }
             },
             with_motion(vec![("ondismiss", unit(self.on_dismiss.take()))], motion),
-            content,
+            || {
+                if open {
+                    content();
+                }
+            },
         );
     }
 }
@@ -3812,8 +3817,8 @@ pub(crate) struct PopoverScope<'a> {
 
 /// A floating box of any content attached to its anchor.
 ///
-/// The anchor is always drawn. The content is drawn only while `open` is true, and `open`
-/// is the application's: pressing outside the box or pressing Escape calls `on_dismiss`
+/// The anchor is always composed. The content is composed only while `open` is true, and
+/// `open` is the application's: pressing outside the box or pressing Escape calls `on_dismiss`
 /// once and changes nothing, so the handler is where the application closes it or keeps
 /// it open to ask about unsaved work.
 ///
@@ -3934,9 +3939,12 @@ impl<'a> PopoverScope<'a> {
                     ));
                     anchor();
                 }
-                let _content =
-                    crate::runtime::group_guard(widget_key("compose_rust::ui::Popover::content"));
-                content();
+                if open {
+                    let _content = crate::runtime::group_guard(widget_key(
+                        "compose_rust::ui::Popover::content",
+                    ));
+                    content();
+                }
             },
         );
     }

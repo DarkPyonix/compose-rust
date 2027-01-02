@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A closed dialog, sheet or popover composes nothing inside
+
+`Dialog!`, `Sheet!` and `Popover!` compose their `content` only while `open` is true, as Compose does, so a closed one costs its own node and a popover's anchor. Opening creates the content and closing removes it. **An application must keep state outside the content to have it after closing**: a `remember`, an effect or a handle made inside ends with each close. A text field inside that is focused when the overlay closes is gone before it loses the focus, so its `on_focus_lost` does not run for that close: save in the handler that closes the overlay. A closing dialog or sheet still leaves with its content in the picture. `Menu!` and `Submenu!` compose their entries whether they are open or not, as before.
+
 ### A node moved by an offset is pressed and hovered where it is drawn
 
 A node with an `Offset` heard its pointer events, its hover fade and its larger touch area where it would be without the offset. Every box of an HTML page has one, so a press or a right click on the first of several tabs could reach the last. A leading offset now moves everything the node has: what it hears, where it takes focus, the point a press shrinks it about, its material, and where assistive technology finds it (#1404).
