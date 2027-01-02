@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The Windows renderer kit carries only the Skia libraries it links
+
+Skia's Lottie player and its Graphite and Dawn backends were in every Windows kit, 74 MB before compression, though nothing uses them. They are left out, and the Lottie player is no longer named in an application's link. An application's size does not change: none of it was in one.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).

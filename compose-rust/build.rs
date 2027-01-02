@@ -523,8 +523,9 @@ fn link_windows_native(dir: &Path) {
     }
     // skiko's C++ half and Skia, MSVC, from copies whose runtime directives are blanked so
     // that this build and not the order the linker reads them in decides the C runtime.
-    // Every library the Skia distribution carries is named, because which of them a given
-    // application reaches is the linker's business.
+    // The libraries of Skia that the renderer reaches, and no others: Skia's Lottie player, its
+    // scene graph and its JSON reader are not among them. Which parts of these a given application
+    // takes is the linker's business.
     for library in [
         "skiko-bridges",
         "skresources",
@@ -539,10 +540,7 @@ fn link_windows_native(dir: &Path) {
         "allocator_core",
         "allocator_base",
         "icu",
-        "jsonreader",
-        "skottie",
         "svg",
-        "sksg",
         "skshaper",
         "skunicode_core",
         "skunicode_icu",

@@ -55,13 +55,13 @@ kit="$(cd "$kit" && pwd)"
     "Its window library needs the WebView2 loader, which these tests do not link." \
     "Build it without COMPOSE_RUST_WEBVIEW."
 
-# Every library the Skia distribution carries, and the parts of Windows that Skia, the window
+# The libraries of Skia the renderer reaches, and the parts of Windows that Skia, the window
 # and the Kotlin runtime call into: the lists compose-rust/build.rs links an application with,
 # which scripts/tests/windows-renderer-tests-link.test.sh holds these two to. The last line of
 # the second is what Rust's own standard library brings to an application's link.
 skia_libraries=(
     skiko-bridges skresources skparagraph skia skia_ganesh_ext raw_ptr allocator_core
-    allocator_base icu jsonreader skottie svg sksg skshaper skunicode_core skunicode_icu
+    allocator_base icu svg skshaper skunicode_core skunicode_icu
     harfbuzz skcms libpng zlib libjpeg libwebp libwebp_sse41 wuffs expat d3d12allocator
     spirv_cross bentleyottmann
 )
