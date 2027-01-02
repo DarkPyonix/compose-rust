@@ -175,18 +175,15 @@ internal fun overlayKeyboardInset(): Dp = platformKeyboardInset().coerceAtLeast(
 /**
  * How tall a sheet along the bottom edge is, in a window [window] tall.
  *
- * The design system asks for a share of the window ([fraction]), and the keyboard does not
- * change what it asked for: the sheet keeps its height and moves up above the keyboard. Only
- * when the space between the keyboard and the status bar ([top]) is smaller than that does
- * it give way, and then it takes all of that space rather than running under either. Taking
- * the keyboard off the height before the share was applied made the sheet shrink every time
- * the keyboard opened.
+ * The sheet asks for a share of the window ([fraction]), and the keyboard does not change
+ * what it asked for: the sheet keeps its height and moves up above the keyboard. Only when
+ * the space between the bottom edge, or the keyboard, and the status bar ([top]) is smaller
+ * than that does it give way, and then it takes all of that space rather than running under
+ * either. Taking the keyboard off the height before the share was applied made the sheet
+ * shrink every time the keyboard opened.
  */
-internal fun bottomSheetHeight(window: Dp, fraction: Float, keyboard: Dp, top: Dp): Dp {
-    val asked = window * fraction
-    if (keyboard <= 0.dp) return asked
-    return minOf(asked, window - keyboard - top).coerceAtLeast(0.dp)
-}
+internal fun bottomSheetHeight(window: Dp, fraction: Float, keyboard: Dp, top: Dp): Dp =
+    minOf(window * fraction, window - keyboard - top).coerceAtLeast(0.dp)
 
 /** The bits of a sheet's `SheetDetents` property: the heights it may rest at. */
 internal const val SHEET_DETENT_MEDIUM = 1
@@ -454,6 +451,10 @@ internal fun HostSheet(
             } else {
                 0.dp
             }
+            // A side sheet is as tall as the window, so its surface runs under the system's
+            // strip along the top and its handle and its content start below it. Every other
+            // sheet is kept shorter than the room under that strip.
+            val clearTop = if (!bottom && !isCentered && maxHeight == null) top else 0.dp
             // A sheet along the bottom is given its height here, against the whole window
             // and before the keyboard is taken off, so the keyboard moves it rather than
             // shrinking it. The keyboard's strip is part of what is measured here and is
@@ -506,7 +507,9 @@ internal fun HostSheet(
                             if (keyboard > 0.dp) minOf(resting, window - keyboard - top).coerceAtLeast(0.dp) else resting
                         }
                         bottom -> bottomSheetHeight(window, maxHeight ?: style.heightFraction, keyboard, top)
-                        else -> window * maxHeight!!
+                        // Centred along the side, so what it keeps clear of at the top it
+                        // leaves at the bottom as well.
+                        else -> minOf(window * maxHeight!!, window - keyboard - top * 2).coerceAtLeast(0.dp)
                     }
                     val height = (sheet + keyboard)
                         .roundToPx()
@@ -628,7 +631,7 @@ internal fun HostSheet(
             ) {
                 // The handle has a slot of its own above the content, as in Compose's own sheet,
                 // and the padding is round the content alone.
-                Column(modifier.fillMaxWidth()) {
+                Column(modifier.fillMaxWidth().padding(top = clearTop)) {
                     if (handle != null) {
                         Box(
                             Modifier.fillMaxWidth().padding(vertical = handleGap),
