@@ -18,15 +18,20 @@ import org.thisisthepy.compose.window.WebViewHost
 import org.thisisthepy.compose.window.WebViewListener
 import org.thisisthepy.compose.window.WebViewState
 
-/** A view that records what it was asked to do. */
+/**
+ * A view that records what it was asked to do. Like the toolkit's, it drops a load asked for before
+ * it is ready.
+ */
 private class FakeWebView(override val handle: Long) : WebView {
     override var state = WebViewState.Creating
     val calls = ArrayList<String>()
     var destroyed = false
     var scriptResult: Result<String> = Result.success("2")
 
-    override fun loadUrl(url: String) { calls += "loadUrl $url" }
-    override fun loadHtml(html: String, baseUrl: String?) { calls += "loadHtml $html $baseUrl" }
+    override fun loadUrl(url: String) { if (state == WebViewState.Ready) calls += "loadUrl $url" }
+    override fun loadHtml(html: String, baseUrl: String?) {
+        if (state == WebViewState.Ready) calls += "loadHtml $html $baseUrl"
+    }
     override fun reload() { calls += "reload" }
     override fun stop() { calls += "stop" }
     override fun goBack() { calls += "goBack" }
@@ -303,6 +308,31 @@ class WebViewNodeTest {
         // The first view's late report is the old view's, and changes nothing.
         node.host.listeners.first().onReady(node.host.views.first())
         assertEquals(listOf(0x1000L, 0L), node.attached)
+    }
+
+    @Test
+    fun fr92_an_address_set_while_the_view_is_made_opens_when_it_is_ready() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.controller.update(WebViewSettings(url = "https://example.com/b"))
+        node.controller.update(WebViewSettings(url = "https://example.com/c"))
+        assertEquals(1, node.host.views.size, "a new address needs no new view")
+        node.host.ready()
+        assertEquals(listOf("loadUrl https://example.com/c"), node.host.views.single().calls, "only the last address opens")
+        assertEquals(
+            NavigationDecision.Allow,
+            node.host.listeners.single().onNavigationStarting("https://example.com/c", isMainFrame = true, userInitiated = false),
+        )
+    }
+
+    @Test
+    fun fr92_a_view_ready_with_the_address_it_was_made_with_loads_nothing_again() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.controller.update(WebViewSettings(url = "https://example.com/b"))
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.host.ready()
+        assertEquals(emptyList(), node.host.views.single().calls)
     }
 
     @Test
