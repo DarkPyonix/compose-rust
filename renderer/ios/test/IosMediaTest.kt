@@ -325,6 +325,18 @@ class IosMediaTest {
         assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
     }
 
+    /**
+     * The same cost beside a still picture and beside the video with its copies put back. The
+     * printed lines are collected from many runs; nothing but the measuring is judged.
+     */
+    @Test
+    fun fr96_video_frame_cost_beside_a_still_picture_ios() {
+        val engine = AppleMediaEngine(video = true, events = RecordedEvents())
+        val beside = VideoFrameCost.besideStill("ios", engine) { seconds, until -> spin(seconds, until) }
+        beside.lines.forEach(::println)
+        assertTrue(beside.video.frames > 0 && beside.copied.frames > 0, "the player gave pictures for both")
+    }
+
 }
 
 private class StandInEngine(val events: MediaEngineEvents) : MediaEngine {
