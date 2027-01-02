@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.test
 
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
@@ -26,8 +27,6 @@ import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
-import dev.darkpyonix.composerust.ui.node.MissingGlyphFaces
-import dev.darkpyonix.composerust.ui.node.parseCmapRanges
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -35,7 +34,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -45,10 +43,9 @@ import kotlin.test.assertTrue
  * The faces are built by [TinyIconFont], whose one glyph is a block of a width no installed
  * font gives the same letter. The subset face has `가` at one and a half em; the full face
  * has `똠` at one em. Neither has the other's letter, which is the shape of a Korean face cut
- * down to the 2,350 letters of KS X 1001 and the face it was cut from. A letter drawn as a
- * missing glyph is [MissingGlyphFaces.ADVANCE] units wide, three fifths of an em, which no
- * installed face gives `똠` either. So the width of a line says which face drew each letter,
- * and whether any of it came from the machine.
+ * down to the 2,350 letters of KS X 1001 and the face it was cut from. So the width of a line says which of them drew each
+ * letter. A letter that waits for its face is drawn by Compose's own fallback, and nothing here
+ * says how wide that is.
  */
 @OptIn(ExperimentalTestApi::class)
 class LazyFontTest {
@@ -118,7 +115,11 @@ class LazyFontTest {
 
     private fun em(units: Int): Float = SIZE * units / TinyIconFont.UNITS_PER_EM
 
-    private val missing: Float get() = em(MissingGlyphFaces.ADVANCE)
+    /** `가` is the first letter and is in the subset, whatever draws the ones after it. */
+    private fun assertStartsInTheSubset(layout: TextLayoutResult, case: String) {
+        val actual = layout.getHorizontalPosition(1, usePrimaryDirection = true) - layout.getLineLeft(0)
+        assertTrue(abs(em(SUBSET_ADVANCE) - actual) <= 0.51f, "$case: $actual wide")
+    }
 
     private fun FakeHostConnection.wanted(): List<HostEvent.AssetWanted> = events.filterIsInstance<HostEvent.AssetWanted>()
 
@@ -133,23 +134,19 @@ class LazyFontTest {
 
     /**
      * `똠` is in no face before the lazy one, so the lazy face is asked for, once, with the
-     * Host's own node and handler. Until its bytes arrive the letter is a missing glyph from
-     * a face made for it, never one of the machine's; after the batch that carries them it
-     * is set in the full face.
+     * Host's own node and handler. Until its bytes arrive the letter is left to Compose's
+     * fallback and the letter before it stays in the subset; after the batch that carries them
+     * it is set in the full face.
      */
     @Test
-    fun fr48_4_missing_glyph_loads_the_lazy_face_never_the_os_font() = runComposeUiTest {
+    fun fr48_4_missing_glyph_loads_the_lazy_face() = runComposeUiTest {
         val connection = FakeHostConnection(screen(text("가똠")))
         val host = startHost(connection, Density(1f))
         assertEquals(listOf(HostEvent.AssetWanted(0, 0L, FULL)), connection.wanted())
 
         val before = drawnLayout(FIRST)
-        assertWidth(em(SUBSET_ADVANCE) + missing, before, 2, "가 from the subset and 똠 as a missing glyph")
-        // The span that draws 똠 names the face made for it, and that face has only 똠.
-        val ttom = before.layoutInput.text.spanStyles.single { it.start <= 1 && it.end >= 2 }
-        assertSame(MissingGlyphFaces.family(intArrayOf(HANGUL_TTOM)), ttom.item.fontFamily)
-        assertTrue(missingFaceHas(HANGUL_TTOM))
-        assertTrue(!missingFaceHas(HANGUL_GA))
+        assertStartsInTheSubset(before, "가 while 똠 waits")
+        assertEquals(emptyList(), before.layoutInput.text.spanStyles.filter { it.item.fontFamily != null }, "a face was made for 똠")
 
         deliver(host, connection, register(FULL, full))
         assertWidth(em(SUBSET_ADVANCE) + em(FULL_ADVANCE), drawnLayout(FIRST), 2, "똠 from the full face")
@@ -213,7 +210,7 @@ class LazyFontTest {
         val request = MeasureRequests().text("가똠가", role = 0, fontSize = SIZE, fonts = lazyList, width = 400f)
 
         val before = drawnLayout(FIRST)
-        assertWidth(2 * em(SUBSET_ADVANCE) + missing, before, 3, "before the load")
+        assertStartsInTheSubset(before, "before the load")
         val (status, results) = measure(request)
         assertEquals(MeasureRecords.CALL_OK, status)
         assertSameAsDrawn(results.single(), before, 1f, "measured before the load")
@@ -258,7 +255,9 @@ class LazyFontTest {
         deliver(host, connection, Mutation.ReleaseAsset(FULL))
         waitForIdle()
         assertEquals(listOf(HostEvent.AssetWanted(0, 0L, FULL), HostEvent.AssetWanted(0, 0L, FULL)), connection.wanted())
-        assertWidth(em(SUBSET_ADVANCE) + missing, drawnLayout(FIRST), 2, "let go of, a missing glyph again")
+        assertStartsInTheSubset(drawnLayout(FIRST), "let go of")
+        deliver(host, connection, register(FULL, full))
+        assertWidth(em(SUBSET_ADVANCE) + em(FULL_ADVANCE), drawnLayout(FIRST), 2, "here again")
     }
 
     /**
@@ -278,8 +277,7 @@ class LazyFontTest {
         assertEquals(listOf(FULL), pending.members[1].pending?.assetIds?.toList())
         // Only the letter the subset lacks reaches the pending family, and asks for it.
         cache.wake = {}
-        val spans = pending.spans("가똠가")
-        assertEquals(listOf(1 to 2), spans.map { it.start to it.end })
+        assertEquals(emptyList(), pending.spans("가똠가"), "the letter is left to Compose")
         cache.drainWanted(asked::add)
         assertEquals(listOf(FULL), asked)
 
@@ -303,7 +301,6 @@ class LazyFontTest {
         assertEquals(emptyList(), none)
     }
 
-    /** Whether the missing glyph face made for `똠` alone maps [codePoint], read from its own `cmap`. */
     /** A theme with only the code role set in [font]: what an application with a lazy monospace face sends. */
     private fun monoIn(font: Int) = Mutation.SetTheme(
         Theme(
@@ -318,12 +315,13 @@ class LazyFontTest {
     private fun inRole(role: TypeRole, value: String) =
         Triple(WidgetKind.Text, value, listOf(PropertyKind.TypeRole to PropertyValue.Integer(role.ordinal + 1L), size))
 
-    /** Whether the window's picture is one colour: nothing drawn on it, or nothing new. */
-    private fun ComposeUiTest.blank(): Boolean {
-        val pixels = onRoot().captureToImage().toPixelMap()
-        val first = pixels[0, 0]
-        for (x in 0 until pixels.width) for (y in 0 until pixels.height) if (pixels[x, y] != first) return false
-        return true
+    private fun ComposeUiTest.picture(): PixelMap = onRoot().captureToImage().toPixelMap()
+
+    private fun differing(a: PixelMap, b: PixelMap): Int {
+        assertEquals(a.width to a.height, b.width to b.height)
+        var count = 0
+        for (y in 0 until a.height) for (x in 0 until a.width) if (a[x, y] != b[x, y]) count++
+        return count
     }
 
     /**
@@ -354,71 +352,63 @@ class LazyFontTest {
     }
 
     /**
-     * the first picture of a text whose font has no face yet is not
-     * drawn with boxes; the window waits, and draws the text in its font once the bytes come.
+     * A text none of whose faces is here is drawn all the same, and once they come it is the
+     * screen it would have been with them from the start: nothing keeps a place or a height
+     * from the face it waited in.
      */
     @Test
-    fun fr48_4_a_text_with_no_face_holds_the_frame_until_its_font_arrives() = runComposeUiTest {
-        mainClock.autoAdvance = false
-        val connection = FakeHostConnection(
-            screen(
-                inRole(TypeRole.Mono, "똠똠"),
-                before = listOf(register(STACK, lazyStack(true to listOf(FULL))), monoIn(STACK)),
-            ),
-        )
+    fun fr48_4_a_text_with_no_face_is_laid_out_again_when_its_font_arrives() {
+        val latin = TinyIconFont.build(codePoint = 'A'.code, family = "Tiny Latin", advance = SUBSET_ADVANCE)
+        fun lines(before: List<Mutation>) = screen(inRole(TypeRole.Mono, "AA"), inRole(TypeRole.Mono, "A"), before = before)
+        lateinit var expected: PixelMap
+        runComposeUiTest {
+            startHost(
+                FakeHostConnection(lines(listOf(register(FULL, latin), register(STACK, lazyStack(true to listOf(FULL))), monoIn(STACK)))),
+                Density(1f),
+            )
+            expected = picture()
+        }
+        runComposeUiTest {
+            val connection = FakeHostConnection(lines(listOf(register(STACK, lazyStack(true to listOf(FULL))), monoIn(STACK))))
+            val host = startHost(connection, Density(1f))
+            assertEquals(listOf(HostEvent.AssetWanted(0, 0L, FULL)), connection.wanted())
+            val waiting = picture()
+            val corner = waiting[waiting.width - 1, waiting.height - 1]
+            assertTrue(
+                (0 until waiting.height).any { y -> (0 until waiting.width).any { x -> waiting[x, y] != corner } },
+                "nothing was drawn while the face was on its way",
+            )
+            assertTrue(differing(expected, waiting) > 0, "the face is not told from the one waited in")
+
+            deliver(host, connection, register(FULL, latin))
+            assertWidth(2 * em(SUBSET_ADVANCE), drawnLayout(FIRST), 2, "the code text in its own face")
+            assertEquals(0, differing(expected, picture()), "pixels not where the face puts them")
+        }
+    }
+
+    /** A candidate that has not arrived is passed over: the one after it draws until then, and after it what it lacks. */
+    @Test
+    fun fr48_4_a_waiting_font_lets_the_next_one_draw() = runComposeUiTest {
+        val fonts = PropertyKind.Font to PropertyValue.Bytes(fontBlob(listOf(FontRef.LazyAsset(FULL), FontRef.Asset(SUBSET))))
+        val connection = FakeHostConnection(screen(Triple(WidgetKind.Text, "가똠", listOf(noRole, size, fonts))))
         val host = startHost(connection, Density(1f))
-        repeat(3) { mainClock.advanceTimeByFrame() }
-        assertTrue(host.table.assets.holdingFrame, "the window is not waiting for the face")
-        assertTrue(blank(), "boxes were drawn while the face was on its way")
+        assertEquals(listOf(HostEvent.AssetWanted(0, 0L, FULL)), connection.wanted())
+        assertStartsInTheSubset(drawnLayout(FIRST), "the second candidate")
 
         deliver(host, connection, register(FULL, full))
-        repeat(2) { mainClock.advanceTimeByFrame() }
-        assertTrue(!host.table.assets.holdingFrame, "still waiting after the face arrived")
-        assertTrue(!blank(), "the text was not drawn once its face arrived")
-        assertWidth(2 * em(FULL_ADVANCE), drawnLayout(FIRST), 2, "the code text in its own face")
+        assertWidth(em(SUBSET_ADVANCE) + em(FULL_ADVANCE), drawnLayout(FIRST), 2, "each letter in the face that has it")
+        assertEquals(1, connection.wanted().size)
     }
 
-    /** a face that never comes holds the window for 300 ms at most. */
+    /** Two stacks with no face here yet are told apart: a theme finds a stack by its family. */
     @Test
-    fun fr48_4_a_font_that_never_arrives_holds_the_frame_at_most_300_ms() = runComposeUiTest {
-        mainClock.autoAdvance = false
-        val connection = FakeHostConnection(
-            screen(
-                inRole(TypeRole.Mono, "똠"),
-                before = listOf(register(STACK, lazyStack(true to listOf(FULL))), monoIn(STACK)),
-            ),
-        )
-        val host = startHost(connection, Density(1f))
-        repeat(3) { mainClock.advanceTimeByFrame() }
-        assertTrue(host.table.assets.holdingFrame)
-        mainClock.advanceTimeBy(dev.darkpyonix.composerust.runtime.FONT_HOLD_MILLIS - 100)
-        assertTrue(host.table.assets.holdingFrame, "the wait ended before its time")
-        mainClock.advanceTimeBy(150)
-        repeat(2) { mainClock.advanceTimeByFrame() }
-        assertTrue(!host.table.assets.holdingFrame, "the window waited past 300 ms")
-        assertTrue(!blank(), "the missing glyph was not drawn after the wait")
-    }
-
-    /** a stack whose first family is here never holds the window. */
-    @Test
-    fun fr48_4_a_loaded_first_family_never_holds_the_frame() = runComposeUiTest {
-        mainClock.autoAdvance = false
-        val connection = FakeHostConnection(
-            screen(
-                inRole(TypeRole.Mono, "가똠"),
-                before = listOf(register(STACK, lazyStack(false to listOf(SUBSET), true to listOf(FULL))), monoIn(STACK)),
-            ),
-        )
-        val host = startHost(connection, Density(1f))
-        repeat(3) { mainClock.advanceTimeByFrame() }
-        assertEquals(listOf(HostEvent.AssetWanted(0, 0L, FULL)), connection.wanted())
-        assertTrue(!host.table.assets.holdingFrame, "a text with a face to draw in held the window")
-        assertTrue(!blank(), "the subset's letter was not drawn")
-    }
-
-    private fun missingFaceHas(codePoint: Int): Boolean {
-        val bytes = dev.darkpyonix.composerust.ui.node.missingGlyphFont(intArrayOf(HANGUL_TTOM))
-        return assertNotNull(parseCmapRanges(bytes)).contains(codePoint)
+    fun fr48_4_stacks_that_wait_do_not_share_a_family() {
+        val cache = AssetCache()
+        assertNull(cache.register(STACK, AssetKind.Font.ordinal + 1, lazyStack(true to listOf(FULL))))
+        assertNull(cache.register(STACK + 1, AssetKind.Font.ordinal + 1, lazyStack(true to listOf(SUBSET))))
+        val families = listOf(STACK, STACK + 1).map { (cache.asset(it) as Asset.Font).family }
+        assertTrue(families[0] !== families[1])
+        assertTrue(families[0] != families[1], "Compose would take one for the other")
     }
 
     private companion object {

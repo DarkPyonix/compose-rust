@@ -474,7 +474,7 @@ fn register(kind: AssetKind, bytes: AssetBytes) -> u32 {
 /// [`FontStack::lazy_family`](crate::FontStack::lazy_family), the face is looked for only
 /// where a letter is missing from every font before it. The Renderer then asks for the
 /// bytes, and they go out on the batch that answers. Until they arrive, such a letter is
-/// drawn as a missing glyph, never in a face of the machine's own.
+/// drawn in the next font of the list that has it, or in the machine's own.
 ///
 /// ```ignore
 /// static SUBSET: &[u8] = include_bytes!("../assets/fonts/Pretendard-KSX1001.otf");
