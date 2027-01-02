@@ -5,7 +5,11 @@
 //
 //   run 0    the parts are linked into the executable and never called
 //   run 1    the last part is started, and nothing is drawn
-//   run 2    it also draws on the CPU into a bitmap, which is copied to the window
+//   run 2    it also draws on the CPU into a bitmap, which is copied to the window; every
+//            line of the window changes with each frame
+//   run 3    Compose only: a long list that scrolls with each frame, drawn and copied whole
+//   run 4    Compose only: one line that changes with each frame, and only its rectangle is
+//            drawn and copied
 //
 // With --frames it first draws that many frames one after another and prints how long they
 // took, each from the first call to the copied window. Closes on WM_CLOSE.
@@ -17,14 +21,16 @@
 
 #ifdef FLOOR_KOTLIN
 int floor_start(int run, int width, int height, int scale);
-int floor_frame(void *pixels, int row_bytes, int frame);
+// Draws one frame. [changed] starts as the whole window, left, top, width and height, and the
+// part writes the rectangle it drew there where that is smaller.
+int floor_frame(void *pixels, int row_bytes, int frame, int *changed);
 #else
 static int floor_start(int run, int width, int height, int scale) {
     (void)run; (void)width; (void)height; (void)scale;
     return 0;
 }
-static int floor_frame(void *pixels, int row_bytes, int frame) {
-    (void)pixels; (void)row_bytes; (void)frame;
+static int floor_frame(void *pixels, int row_bytes, int frame, int *changed) {
+    (void)pixels; (void)row_bytes; (void)frame; (void)changed;
     return 0;
 }
 #endif
@@ -60,10 +66,11 @@ static int by_size(const void *left, const void *right) {
 }
 
 static int draw(HWND window, int frame) {
-    int drawn = floor_frame(pixels, width * 4, frame);
+    int changed[4] = {0, 0, width, height};
+    int drawn = floor_frame(pixels, width * 4, frame, changed);
     if (drawn != 0) return drawn;
     HDC dc = GetDC(window);
-    BitBlt(dc, 0, 0, width, height, bitmap_dc, 0, 0, SRCCOPY);
+    BitBlt(dc, changed[0], changed[1], changed[2], changed[3], bitmap_dc, changed[0], changed[1], SRCCOPY);
     ReleaseDC(window, dc);
     GdiFlush();
     return 0;

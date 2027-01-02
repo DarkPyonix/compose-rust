@@ -328,6 +328,22 @@ jobs:
           path: renderer/build/windows
           retention-days: 3
 
+      - name: Build the programs of the memory floor
+        # After the kit is handed over, so that a failure here costs the other jobs nothing.
+        id: floor
+        if: inputs.webview != true
+        continue-on-error: true
+        run: ./experiments/windows-memory-floor/build.sh "$(cygpath -u "$RUNNER_TEMP")/memory-floor"
+
+      - name: Hand them to the memory report
+        if: steps.floor.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-memory-floor
+          path: ${{ runner.temp }}/memory-floor/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Kotlin exceptions and startup in an MSVC executable, with and without the rewrite
         # Here rather than with the application checks: the probe is compiled with the
         # Kotlin/Native compiler this job's renderer build downloaded into ~/.konan.

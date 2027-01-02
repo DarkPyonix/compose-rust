@@ -213,7 +213,7 @@ jobs:
   windows:
     name: Application memory (Windows, x64)
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -265,7 +265,8 @@ jobs:
       - name: Build the graphics cost program
         shell: pwsh
         run: |
-          cl /nologo /EHsc /O2 /Fo"$env:RUNNER_TEMP\" /Fe"$env:RUNNER_TEMP\windows-graphics-cost.exe" renderer/desktop/scripts/windows-graphics-cost.cpp
+          cl /nologo /EHsc /O2 /Fo"$env:RUNNER_TEMP\" /Fe"$env:RUNNER_TEMP\windows-graphics-cost.exe" renderer/desktop/scripts/windows-graphics-cost.cpp `
+            delayimp.lib /link /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:dcomp.dll
           exit $LASTEXITCODE
 
       - name: Measure what each part of the window's graphics costs
@@ -285,7 +286,40 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
+      - name: Measure the three ways to show a window, each without the others
+        shell: pwsh
+        # Each in a process of its own, at the blank window's size at 100% and at 200%.
+        run: |
+          $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/memory-report"
+          $failed = 0
+          foreach ($size in '800x600', '1600x1200') {
+            foreach ($way in 'plainwindow bitmap', 'plainwindow d3d11 present11', 'plainwindow d3d12 queue present12') {
+              "== $way at $size" | Tee-Object -Append "$out/ways.txt"
+              & "$env:RUNNER_TEMP/windows-graphics-cost.exe" @($way -split ' ') --size $size --frames 300 |
+                Tee-Object -Append "$out/ways.txt"
+              if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
+            }
+          }
+          exit $failed
+
+      - name: Receive the programs of the memory floor
+        if: always()
+        # Built beside the kit, from the same pieces (windows-static.yml).
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-memory-floor
+          path: ${{ runner.temp }}/memory-floor
+
+      - name: Measure from an empty window up, one part at a time
+        if: always()
+        shell: pwsh
+        run: |
+          ./experiments/windows-memory-floor/measure.ps1 -Programs "$env:RUNNER_TEMP/memory-floor" `
+            -Out "$env:RUNNER_TEMP/memory-report/floor"
+          exit $LASTEXITCODE
+
       - name: Measure the blank window
+        if: always()
         shell: pwsh
         # The runner has no graphics card; the window takes Windows' software adapter by itself.
         run: |
@@ -363,6 +397,18 @@ jobs:
             echo "### What the window's graphics cost, one part after another"
             echo '```'
             cat "$out/graphics-cost.txt" || true
+            echo '```'
+            echo "### The three ways to show a window, each alone"
+            echo '```'
+            cat "$out/ways.txt" || true
+            echo '```'
+            for part in "$out"/floor/*/; do
+              case "$part" in *-frames/) continue ;; esac
+              cat "$part/summary.md" || true
+              echo
+            done
+            echo '```'
+            cat "$out/floor/frames.txt" || true
             echo '```'
             echo "The runner draws with WARP, Windows' software adapter, so nothing here is a graphics card's driver or memory."
             echo "Commit ${{ github.sha }}."

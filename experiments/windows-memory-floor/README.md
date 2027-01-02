@@ -14,9 +14,13 @@ what that part costs.
 | 6 | `blank-window.exe` | the renderer's own blank window |
 | 7 | Ember | an application's main screen |
 
-Two more rows say what a window without a graphics device would cost. `floor-skia 2` and
-`floor-compose 2` draw on the CPU into a bitmap and copy it to the window. With `--frames` they
-print how long each frame took.
+More rows say what a window without a graphics device would cost. They draw on the CPU into a
+bitmap and copy it to the window, and with `--frames` they print how long each frame took:
+
+- `floor-skia 2` and `floor-compose 2`: every line of the window changes with each frame.
+- `floor-compose 3`: a list of ten thousand rows scrolls 24 dp a frame, drawn and copied whole. A
+  renderer that moved the rows already drawn would do less.
+- `floor-compose 4`: one line changes, and only its rectangle is drawn and copied.
 
 Steps 1 to 4 and 6 open an 800 by 600 dp window. Steps 1 to 4 are measured at 100% and 200% scale.
 Steps 5 and 6 come from `renderer/desktop/scripts/` and `compose-rust/tests/fixtures/`.

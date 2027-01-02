@@ -3,6 +3,8 @@
 
 import kotlin.native.CName
 import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.IntVar
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorSpace
 import org.jetbrains.skia.ColorType
@@ -28,7 +30,7 @@ fun start(run: Int, width: Int, height: Int, scaleOfWindow: Int): Int {
 }
 
 @CName("floor_frame")
-fun frame(pixels: COpaquePointer?, rowBytes: Int, frame: Int): Int {
+fun frame(pixels: COpaquePointer?, rowBytes: Int, frame: Int, changed: CPointer<IntVar>?): Int {
     val address = pixels?.rawValue ?: return 1
     val info = ImageInfo(size.first, size.second, ColorType.BGRA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
     val surface = Surface.makeRasterDirect(info, address, rowBytes)

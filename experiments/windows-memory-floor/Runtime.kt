@@ -3,6 +3,8 @@
 
 import kotlin.native.CName
 import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.IntVar
 
 private val kept = mutableListOf<String>()
 
@@ -14,4 +16,4 @@ fun start(run: Int, width: Int, height: Int, scale: Int): Int {
 
 /** There is nothing to draw with. */
 @CName("floor_frame")
-fun frame(pixels: COpaquePointer?, rowBytes: Int, frame: Int): Int = 1
+fun frame(pixels: COpaquePointer?, rowBytes: Int, frame: Int, changed: CPointer<IntVar>?): Int = 1
