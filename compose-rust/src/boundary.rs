@@ -1334,12 +1334,13 @@ impl Host {
         self.runtime.batch_mut().finish()
     }
 
-    /// Tells the application about a web screen that ended since the last frame.
+    /// Tells the application about a web screen that ended or blocked something since the
+    /// last frame.
     #[cfg(any(test, all(target_os = "android", feature = "webview")))]
     fn deliver_web_screens(&mut self) {
-        if crate::web_screen::has_ended() {
+        if crate::web_screen::has_news() {
             self.runtime
-                .run_in_context(&mut crate::web_screen::deliver_ended);
+                .run_in_context(&mut crate::web_screen::deliver_news);
         }
     }
 

@@ -9,7 +9,8 @@ extern crate self as compose_rust;
 #[cfg(all(target_os = "android", feature = "webview"))]
 pub mod android {
     pub use crate::web_screen::{
-        WebScreen, WebScreenClosed, WebScreenError, WebScreenHandle, open_web_screen,
+        WebScreen, WebScreenBlocked, WebScreenClosed, WebScreenError, WebScreenHandle,
+        open_web_screen,
     };
 }
 pub mod animation;

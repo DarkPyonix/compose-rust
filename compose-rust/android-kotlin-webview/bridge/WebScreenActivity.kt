@@ -2,6 +2,10 @@ package dev.darkpyonix.composerust.ui.platform
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -26,6 +30,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
 import java.io.ByteArrayInputStream
 
 /**
@@ -39,6 +44,9 @@ class WebScreenActivity : ComponentActivity() {
     /** Where the application's own process listens. */
     private var opener: Messenger? = null
     private var page: WebView? = null
+
+    /** Stands in for the last window the page asked for, until it says for which address. */
+    private var asked: WebView? = null
     private lateinit var origins: WebScreenOrigins
 
     /** Whether the other side knows that, and why, this ends. */
@@ -53,6 +61,19 @@ class WebScreenActivity : ComponentActivity() {
             true
         },
     )
+
+    /**
+     * Keeps the application's own process running for as long as this is up. This Activity covers
+     * all of that process's, and Android freezes a process nobody sees after ten seconds: the
+     * server this page comes from is in it. Nothing is said over this connection.
+     */
+    private val openerHeld = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
+
+        // Let go at once. Still bound, Android would start the process again for the service.
+        override fun onServiceDisconnected(name: ComponentName?) = letGoOfOpener()
+    }
+    private var holding = false
 
     private val openerDeath = IBinder.DeathRecipient { runOnUiThread { finish() } }
 
@@ -70,6 +91,7 @@ class WebScreenActivity : ComponentActivity() {
             return
         }
         shownHere = token
+        holdOpener()
         origins = WebScreenOrigins(
             intent.getStringArrayExtra(WebScreenLink.EXTRA_ORIGINS)?.toList().orEmpty(),
             intent.getBooleanExtra(WebScreenLink.EXTRA_LOOPBACK_ONLY, true),
@@ -115,6 +137,20 @@ class WebScreenActivity : ComponentActivity() {
         } catch (_: RemoteException) {
             false
         }
+    }
+
+    private fun holdOpener() {
+        holding = true
+        val service = Intent().setClassName(this, WebScreenLink.OPENER_SERVICE)
+        if (!bindService(service, openerHeld, Context.BIND_AUTO_CREATE)) {
+            Log.w(TAG, "the application's process may stop while this screen is up")
+        }
+    }
+
+    private fun letGoOfOpener() {
+        if (!holding) return
+        holding = false
+        unbindService(openerHeld)
     }
 
     private fun say(what: Int) {
@@ -187,6 +223,9 @@ class WebScreenActivity : ComponentActivity() {
             // would open what it asked for in this one.
             setSupportMultipleWindows(true)
         }
+        // Throws where the web view is too old to take it, which ends the screen: without it the
+        // page would not be held to its origins.
+        WebViewCompat.addDocumentStartJavaScript(view, frameRule(), setOf("*"))
         view.webViewClient = Client()
         view.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(
@@ -195,12 +234,105 @@ class WebScreenActivity : ComponentActivity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean {
-                Log.w(TAG, "the page asked for a new window, which a web screen does not open")
-                return false
+                resultMsg ?: return false
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                dropAsked()
+                // The web view says which address only to the window it is given. This one is
+                // never shown and loads nothing.
+                val window = WebView(this@WebScreenActivity)
+                window.webViewClient = NewWindow(isUserGesture)
+                asked = window
+                transport.webView = window
+                resultMsg.sendToTarget()
+                return true
             }
         }
         return view
     }
+
+    /**
+     * A script for every document the page is made of, run before any of its own. It gives the
+     * document a content security policy, which the engine also checks at each redirect.
+     *
+     * The policy stays when the element that brought it is gone. Policies add up, so the page's
+     * own still holds as well. They have no way to name an IPv6 address: a page on `[::1]` may
+     * have frames from there as its own origin, and another page may not.
+     */
+    private fun frameRule(): String {
+        val places = (listOf("'self'") + origins.all().filterNot { '[' in it }).joinToString(" ")
+        val policy = "frame-src $places ${LOCAL_SCHEMES.joinToString(" ")}; form-action $places"
+        return """
+            (() => {
+              const html = 'http://www.w3.org/1999/xhtml'
+              const head = document.createElementNS(html, 'head')
+              const meta = document.createElementNS(html, 'meta')
+              meta.httpEquiv = 'Content-Security-Policy'
+              meta.content = "$policy"
+              head.append(meta)
+              document.documentElement?.prepend(head)
+              head.remove()
+            })()
+        """.trimIndent()
+    }
+
+    private fun dropAsked() {
+        asked?.destroy()
+        asked = null
+    }
+
+    /** Tells the application's process what the page was kept from. */
+    private fun tellBlocked(address: String, newWindow: Boolean, byUser: Boolean) {
+        if (said || address.length > MOST_ADDRESS) return
+        val message = Message.obtain(null, WebScreenLink.BLOCKED)
+        message.data = Bundle().apply {
+            putString(WebScreenLink.URL, address)
+            putBoolean(WebScreenLink.NEW_WINDOW, newWindow)
+            putBoolean(WebScreenLink.BY_USER, byUser)
+        }
+        try {
+            opener?.send(message)
+        } catch (_: RemoteException) {
+            // Nobody is left to hear it, or it has more waiting than it can take.
+        }
+    }
+
+    /** Hears which address a new window was asked for, and lets nothing load in it. */
+    private inner class NewWindow(private val byUser: Boolean) : WebViewClient() {
+        private var heard = false
+
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            if (request?.isForMainFrame == true) hear(view, request.url.toString())
+            return true
+        }
+
+        // The first address of a window is not always asked about above. Not on the UI thread.
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse {
+            if (request?.isForMainFrame == true) {
+                val address = request.url.toString()
+                runOnUiThread { hear(view, address) }
+            }
+            return noContent()
+        }
+
+        // One that ends takes this process with it unless it is handled. The page shares it, and
+        // says so itself.
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean = true
+
+        private fun hear(window: WebView?, address: String) {
+            if (heard) return
+            heard = true
+            Log.w(TAG, "a web screen opens no new window, and the page asked for one at ${named(address)}")
+            tellBlocked(address, newWindow = true, byUser = byUser)
+            // Not from inside its own call.
+            window?.post { if (asked === window) dropAsked() }
+        }
+    }
+
+    private fun noContent() = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+        .apply { setStatusCodeAndReasonPhrase(204, "No Content") }
+
+    /** The origin of an address alone, for the log. The rest of it may hold a secret. */
+    private fun named(address: String): String = webOrigin(address) ?: address.substringBefore(':')
 
     /**
      * Holds the page to its origins.
@@ -208,6 +340,7 @@ class WebScreenActivity : ComponentActivity() {
      * The web view asks [shouldOverrideUrlLoading] about links, scripts and redirects, but not
      * about a form that posts or a frame inside the page. Those it only asks for as a request, so
      * [shouldInterceptRequest] answers them with "no content", which leaves the page as it is.
+     * It asks for nothing when one of those two is redirected; [frameRule] holds them then.
      * Pictures, scripts and other parts of a page are not navigations and are not held.
      */
     private inner class Client : WebViewClient() {
@@ -217,6 +350,7 @@ class WebScreenActivity : ComponentActivity() {
             // What a frame is given in place of an address: nothing, or text the page made.
             if (!request.isForMainFrame && LOCAL_SCHEMES.any(address::startsWith)) return false
             refused(address)
+            if (request.isForMainFrame) tellBlocked(address, newWindow = false, byUser = request.hasGesture())
             return true
         }
 
@@ -226,8 +360,7 @@ class WebScreenActivity : ComponentActivity() {
             val address = request.url.toString()
             if (origins.allows(address)) return null
             refused(address)
-            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                .apply { setStatusCodeAndReasonPhrase(204, "No Content") }
+            return noContent()
         }
 
         /** Whether a request inside the page is for a document of a frame, by what it accepts. */
@@ -244,8 +377,7 @@ class WebScreenActivity : ComponentActivity() {
         }
 
         private fun refused(address: String) {
-            // The origin alone. The rest of an address may hold a secret.
-            Log.w(TAG, "the page may not go to ${webOrigin(address) ?: address.substringBefore(':')}")
+            Log.w(TAG, "the page may not go to ${named(address)}")
         }
     }
 
@@ -269,6 +401,8 @@ class WebScreenActivity : ComponentActivity() {
         // Null when it never joined, and false when the other process died first.
         opener?.let { runCatching { it.binder.unlinkToDeath(openerDeath, 0) } }
         opener = null
+        letGoOfOpener()
+        dropAsked()
         page?.let { view ->
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
@@ -279,6 +413,9 @@ class WebScreenActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "dxc-web-screen"
+
+        /** The longest address told to the application. One message between processes has a limit. */
+        const val MOST_ADDRESS = 65_536
         val LOCAL_SCHEMES = listOf("about:", "blob:", "data:")
 
         /** The screen this process has shown, which tells a rotation from a revival. */
