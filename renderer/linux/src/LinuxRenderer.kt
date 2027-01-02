@@ -30,6 +30,7 @@ import org.thisisthepy.compose.window.TitleBarStyle
 import org.thisisthepy.compose.window.WindowChrome
 import org.thisisthepy.compose.window.WindowConfig
 import org.thisisthepy.compose.window.X11Chrome
+import org.thisisthepy.compose.window.linux.PosixBusConnection
 
 /**
  * Runs the renderer's Compose application. This is what `compose_rust_renderer_run` calls.

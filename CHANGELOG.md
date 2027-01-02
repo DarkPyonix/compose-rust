@@ -6,6 +6,10 @@
 
 The GraalVM desktop renderer is gone from the repository, with its build scripts, its CI and the code only it used (#59). The crate links the static archive `libcompose_rust_renderer.a` and nothing else: `COMPOSE_RUST_RENDERER_DIR` pointing at a directory with only a shared library is refused. `COMPOSE_RUST_AUTOEXIT_MS`, `scripts/bundle-renderer.sh` and the macOS packager's `--renderer-dir` no longer exist, and Linux packages no longer set `LD_LIBRARY_PATH` or an rpath for a renderer beside the executable. The published renderers were already this one on every desktop system.
 
+### A Linux application outlives its session bus
+
+When the session bus went away, the next notification or media control the renderer sent ended the process. The renderer talks to the bus through the Compose fork's connection now, which takes the loss as a closed connection.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).

@@ -2,15 +2,15 @@ package dev.darkpyonix.composerust.test
 
 import dev.darkpyonix.composerust.protocol.NotificationImportance
 import dev.darkpyonix.composerust.protocol.NotificationPermission
-import dev.darkpyonix.composerust.ui.platform.BusAddress
-import dev.darkpyonix.composerust.ui.platform.BusConnection
-import dev.darkpyonix.composerust.ui.platform.DBusMessage
+import org.thisisthepy.compose.window.atspi.BusAddress
+import org.thisisthepy.compose.window.atspi.BusConnection
+import org.thisisthepy.compose.window.atspi.DBusMessage
 import dev.darkpyonix.composerust.ui.platform.DBusNotifications
-import dev.darkpyonix.composerust.ui.platform.DBusWriter
+import org.thisisthepy.compose.window.atspi.DBusWriter
 import dev.darkpyonix.composerust.ui.platform.NotificationReports
 import dev.darkpyonix.composerust.ui.platform.PlatformNotification
-import dev.darkpyonix.composerust.ui.platform.authenticateToBus
-import dev.darkpyonix.composerust.ui.platform.dbusMessageLength
+import org.thisisthepy.compose.window.atspi.authenticateToBus
+import org.thisisthepy.compose.window.atspi.dbusMessageLength
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -312,7 +312,7 @@ class DBusNotificationsTest {
     fun fr36_linux_a_message_is_as_long_as_its_header_says() {
         val call = DBusMessage.methodCall(
             7,
-            dev.darkpyonix.composerust.ui.platform.Destination("a.b", "/a/b", "a.b"),
+            org.thisisthepy.compose.window.atspi.Destination("a.b", "/a/b", "a.b"),
             "Ping",
             "s",
             DBusWriter().apply { string("hello") }.bytes(),
