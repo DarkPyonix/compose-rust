@@ -2,9 +2,11 @@ package dev.darkpyonix.composerust.ui.platform
 
 import android.app.Activity
 import android.app.Application
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -31,6 +33,13 @@ internal object WebScreenLink {
     /** To the screen: end. */
     const val CLOSE = 5
 
+    /** From the screen: the page was kept from an address, which is in the message's data. */
+    const val BLOCKED = 6
+
+    const val URL = "url"
+    const val NEW_WINDOW = "new-window"
+    const val BY_USER = "by-user"
+
     const val EXTRA_LINK = "compose-rust.web-screen.link"
     const val EXTRA_TOKEN = "compose-rust.web-screen.token"
     const val EXTRA_URL = "compose-rust.web-screen.url"
@@ -38,6 +47,16 @@ internal object WebScreenLink {
     const val EXTRA_LOOPBACK_ONLY = "compose-rust.web-screen.loopback-only"
     const val EXTRA_TITLE = "compose-rust.web-screen.title"
     const val BINDER = "binder"
+
+    const val OPENER_SERVICE = "dev.darkpyonix.composerust.ui.platform.WebScreenOpenerService"
+}
+
+/**
+ * Runs in the application's own process and does nothing. The web screen binds to it, which tells
+ * Android that what the user sees needs this process.
+ */
+class WebScreenOpenerService : Service() {
+    override fun onBind(intent: Intent?): IBinder = Binder()
 }
 
 /**
@@ -58,6 +77,9 @@ internal object WebScreens {
 
     /** Tells the Host how the screen ended. The device test, which has no Host, puts its own here. */
     var report: (Int) -> Unit = ::nativeWebScreenClosed
+
+    /** Tells the Host what the page was kept from: the address, whether in a new window, and whether the user asked. */
+    var reportBlocked: (String, Boolean, Boolean) -> Unit = ::nativeWebScreenBlocked
 
     private val main = Handler(Looper.getMainLooper())
     private var session: Session? = null
@@ -161,7 +183,14 @@ internal object WebScreens {
                 WebScreenLink.BACK -> end(WEB_SCREEN_CLOSED_BACK)
                 WebScreenLink.PAGE_GONE -> end(WEB_SCREEN_CLOSED_PROCESS_GONE)
                 WebScreenLink.ENDED -> end(WEB_SCREEN_CLOSED_BY_APPLICATION)
+                WebScreenLink.BLOCKED -> blocked(message.data)
             }
+        }
+
+        private fun blocked(what: Bundle) {
+            if (ended) return
+            val url = what.getString(WebScreenLink.URL) ?: return
+            reportBlocked(url, what.getBoolean(WebScreenLink.NEW_WINDOW), what.getBoolean(WebScreenLink.BY_USER))
         }
 
         private fun ready(from: Messenger?) {

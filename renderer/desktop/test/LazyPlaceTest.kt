@@ -267,9 +267,13 @@ class LazyPlaceTest {
         assertEquals("hello", text?.text)
         assertEquals("hello", host.texts.last(), "the Host hears it")
 
+        // Typing scrolled the list back to the caret, where the item is in the window anyway.
+        scrollTo(host, 999, 0.0)
+        assertTrue(FIELD_KEY in host.composed, "the item stays when it is scrolled away again")
         onNodeWithTag(nodeTestTag(OTHER_FIELD)).performClick()
         waitForIdle()
         val left = host.requests.last()
+        assertTrue(left.start > 900, "the list stands at its end: $left")
         assertEquals(NO_FOCUSED_ITEM, left.focused)
         assertTrue(FIELD_KEY !in host.composed, "the item is let go")
         assertEquals(left.count, host.composed.size)

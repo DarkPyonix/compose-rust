@@ -82,7 +82,7 @@ fn Empty() {
 fn font_at(font: StaticBytes, known: &[&'static [u8]]) -> Vec<u8> {
     known
         .iter()
-        .find(|bytes| StaticBytes::new(**bytes) == font)
+        .find(|bytes| StaticBytes::new(bytes) == font)
         .expect("the address is one of this file's fonts")
         .to_vec()
 }
