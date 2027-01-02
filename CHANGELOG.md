@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A macOS window answers while its idle memory is given back
+
+After five seconds without a new frame the macOS renderer collects its heap and returns the empty pages. The window's thread waited until that was done, 127 ms in a test with a small heap, and a key or a press in that time was answered late. Another thread waits for it now.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
