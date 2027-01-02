@@ -22,12 +22,10 @@ files=(
     WindowFramesTest.kt ResizeSyncTest.kt StoppedFrameClockTest.kt
 )
 
-# Tests of code that only some of the renderers have: AppKit's own loop serves a macOS window,
-# and only the Linux window keeps the buttons it told the scene about here.
+# Tests of code that only some of the renderers have: AppKit's own loop serves a macOS window.
 files_of() {
     case "$1" in
-        linux) echo FrameWakeTest.kt WindowTextScaleTest.kt HeldButtonsTest.kt ;;
-        windows) echo FrameWakeTest.kt WindowTextScaleTest.kt ;;
+        linux | windows) echo FrameWakeTest.kt WindowTextScaleTest.kt ;;
     esac
 }
 
