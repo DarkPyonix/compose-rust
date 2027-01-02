@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An input method works at the caret when the code editor is scrolled away from it
+
+With the code editor scrolled far from the caret, a deletion that came without a key event did nothing, and the text being composed was not in view until it was done. The editor's field now keeps the caret's lines as well as those on screen, so both happen at the caret, over what is selected, and the view comes back with the first letter (#1421).
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).

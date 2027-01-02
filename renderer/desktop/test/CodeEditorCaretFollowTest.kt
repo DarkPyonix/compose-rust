@@ -241,7 +241,8 @@ class CodeEditorCaretFollowTest {
             fun farAway() {
                 send(Mutation.RevealRange(EDITOR, model.document.version, 500, 0, 500, 0, RevealAlign.Top))
                 val shown = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
-                assertTrue("line 500" in shown && "line 1\n" !in shown, "the field still holds the caret's line")
+                // The caret's line is out of sight, and the lines beside it are not shown at all.
+                assertTrue("line 500\n" in shown && "line 20\n" !in shown, "the field still shows the caret's lines")
             }
 
             // Over the word "line" on line 1.
