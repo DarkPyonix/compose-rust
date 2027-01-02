@@ -25,12 +25,20 @@ import dev.darkpyonix.composerust.ui.platform.RENDERER_HEAP_UTILIZATION
 import dev.darkpyonix.composerust.ui.platform.ScreenBounds
 import dev.darkpyonix.composerust.ui.platform.configureRendererHeap
 import dev.darkpyonix.composerust.ui.platform.trimRendererHeap
+import dev.darkpyonix.composerust.ui.platform.trimRendererHeapInBackground
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
 import platform.Foundation.NSDate
 import platform.Foundation.NSRunLoop
+import platform.Foundation.NSThread
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSEC_PER_SEC
+import platform.darwin.dispatch_semaphore_create
+import platform.darwin.dispatch_semaphore_signal
+import platform.darwin.dispatch_semaphore_wait
+import platform.darwin.dispatch_time
 import kotlin.native.runtime.GC
 import kotlin.native.runtime.NativeRuntimeApi
 import kotlin.test.AfterTest
@@ -257,16 +265,16 @@ class RendererHeapTest {
     }
 
     /**
-     * The trim stops the thread the caret is drawn on. With a field focused it must come once,
-     * not again at each blink, and every blink, the ones around it included, must be drawn.
-     * The line it prints is the pause; this test's heap is far smaller than an application's.
+     * With a field focused the trim must come once, not again at each blink, and every blink,
+     * the ones around it included, must be drawn. The line it prints is how long starting the
+     * trim held the thread the caret is drawn on.
      */
     @Test
     fun nfr3_the_trim_runs_once_beside_a_blinking_caret_and_no_blink_is_missed() {
         NSApplication.sharedApplication()
         val pauses = mutableListOf<Double>()
         val trimmer = IdleHeapTrimmer(delayMs = 1_200L, onTrim = {
-            pauses += measureTime { trimRendererHeap() }.inWholeMicroseconds / 1000.0
+            pauses += measureTime { trimRendererHeapInBackground() }.inWholeMicroseconds / 1000.0
         })
         val drawnAt = mutableSetOf<Long>()
         val backend = MacosWindowBackend(
@@ -297,7 +305,7 @@ class RendererHeapTest {
             assertTrue(turnUntil(5.0) { pauses.isNotEmpty() }, "the caret's blinks held the trim off")
             val trimmedAt = CaretBlink.count
             assertTrue(turnUntil(5.0) { CaretBlink.count >= trimmedAt + 5 }, "the caret stopped blinking")
-            println("idle heap trim beside a blinking caret, ms: $pauses")
+            println("idle heap trim beside a blinking caret held its thread, ms: $pauses")
             assertEquals(1, pauses.size, "a blink made the heap be trimmed again")
             // The last blink may still be waiting for its frame.
             val missed = (first + 1 until CaretBlink.count).filter { it !in drawnAt }
@@ -307,6 +315,62 @@ class RendererHeapTest {
             trimmer.cancel()
             opened.close()
         }
+    }
+
+    /** The trim here ends only once the window's thread has gone on, so waiting for it would fail. */
+    @Test
+    fun nfr3_the_window_does_not_wait_for_the_idle_trim() {
+        val goneOn = dispatch_semaphore_create(0)
+        val ended = dispatch_semaphore_create(0)
+        fun soon() = dispatch_time(DISPATCH_TIME_NOW, 5L * NSEC_PER_SEC.toLong())
+        var onWindowThread = true
+        var waited = true
+        val clock = FakeIdleTrimScheduler()
+        val trimmer = IdleHeapTrimmer(
+            scheduler = clock,
+            onTrim = {
+                trimRendererHeapInBackground {
+                    onWindowThread = NSThread.isMainThread
+                    waited = dispatch_semaphore_wait(goneOn, soon()) != 0L
+                    dispatch_semaphore_signal(ended)
+                }
+            },
+        )
+        trimmer.noteActivity()
+        clock.advanceBy(IDLE_TRIM_DELAY_MS)
+        dispatch_semaphore_signal(goneOn)
+        assertEquals(0L, dispatch_semaphore_wait(ended, soon()), "the trim never ran")
+        assertTrue(!onWindowThread, "the trim ran on the window's thread")
+        assertTrue(!waited, "the window's thread waited for the trim")
+    }
+
+    /**
+     * The trim an application gets, over a heap with enough in it that waiting would show. The
+     * same collections are made once on this thread for comparison. The line it prints is for
+     * reading: how long the thread would have been held, and its longest turn with the trim.
+     */
+    @Test
+    fun nfr3_the_window_goes_on_while_an_idle_trim_collects() {
+        fun millis(work: () -> Unit) = measureTime(work).inWholeMicroseconds / 1000.0
+        val kept = List(300_000) { intArrayOf(it) }
+        trimRendererHeap()
+        val waiting = millis { trimRendererHeap() }
+
+        val clock = FakeIdleTrimScheduler()
+        val trimmer = IdleHeapTrimmer(scheduler = clock)
+        val before = assertNotNull(GC.lastGCInfo).epoch
+        trimmer.noteActivity()
+        var longest = millis { clock.advanceBy(IDLE_TRIM_DELAY_MS) }
+        val started = TimeSource.Monotonic.markNow()
+        var turns = 0
+        while (assertNotNull(GC.lastGCInfo).epoch < before + 2) {
+            assertTrue(started.elapsedNow().inWholeSeconds < 10, "the trim did not make its two collections")
+            longest = maxOf(longest, millis { NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.001)) })
+            turns++
+        }
+        println("idle heap trim, ms: waiting for it $waiting, the window's longest turn beside it $longest ($turns turns)")
+        assertEquals(300_000, kept.size)
+        assertTrue(longest < waiting, "the window was held for $longest ms, as long as the trim takes ($waiting ms)")
     }
 
     @Test

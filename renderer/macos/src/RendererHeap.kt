@@ -7,6 +7,9 @@ import kotlinx.cinterop.CFunction
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.reinterpret
+import platform.darwin.DISPATCH_QUEUE_PRIORITY_LOW
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_global_queue
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSRunLoopCommonModes
 import platform.Foundation.NSTimer
@@ -69,8 +72,9 @@ internal fun interface IdleTrimScheduler {
 }
 
 /**
- * Schedules one-shot idle trim timers on AppKit's main run loop so [IdleHeapTrimmer] runs on
- * the same thread that draws frames and processes input.
+ * Schedules one-shot idle trim timers on AppKit's main run loop, the thread that draws frames
+ * and processes input, so [IdleHeapTrimmer] needs no lock. The trim itself runs elsewhere: see
+ * [trimRendererHeapInBackground].
  */
 internal object MainRunLoopIdleTrimScheduler : IdleTrimScheduler {
     override fun schedule(delayMs: Long, action: () -> Unit): IdleTrimHandle {
@@ -95,7 +99,7 @@ internal object MainRunLoopIdleTrimScheduler : IdleTrimScheduler {
 internal class IdleHeapTrimmer(
     private val delayMs: Long = IDLE_TRIM_DELAY_MS,
     private val scheduler: IdleTrimScheduler = MainRunLoopIdleTrimScheduler,
-    private val onTrim: () -> Unit = ::trimRendererHeap,
+    private val onTrim: () -> Unit = { trimRendererHeapInBackground() },
 ) {
     init {
         require(delayMs > 0L) { "idle trim delay must be positive, got $delayMs" }
@@ -165,10 +169,24 @@ internal fun releaseMallocPressure(): ULong {
  * [releaseMallocPressure] immediately afterwards returns freed `MALLOC_LARGE (empty)` regions
  * (such as the startup font/batch buffers) to the OS promptly instead of waiting for system
  * memory pressure.
+ *
+ * `GC.collect()` holds its caller until the collection and its finalizers are done, so this is
+ * not for the window's thread: see [trimRendererHeapInBackground].
  */
 @OptIn(NativeRuntimeApi::class)
 internal fun trimRendererHeap() {
     GC.collect()
     GC.collect()
     releaseMallocPressure()
+}
+
+/**
+ * Runs [trim] on a thread of the system's and returns at once.
+ *
+ * The collector works on a thread of its own and stops the others only for a moment. What held
+ * the window was the wait for it: 127 ms with a test's small heap, in which a key or a press was
+ * not answered (#1043). Here a thread nobody waits for does that waiting.
+ */
+internal fun trimRendererHeapInBackground(trim: () -> Unit = ::trimRendererHeap) {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW.toLong(), 0u)) { trim() }
 }

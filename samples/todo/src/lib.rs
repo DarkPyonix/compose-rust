@@ -2078,6 +2078,8 @@ mod tests {
                     EventPayload::RangeRequested {
                         start: start as u32,
                         count: count as u32,
+                        first_visible: start as u32,
+                        focused: None,
                     },
                 ),
                 &mut self.event,
