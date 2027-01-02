@@ -211,8 +211,8 @@ fn fr79_storage_records_round_trip_and_unknown_enums_are_errors() {
 
     // The vectors the Kotlin side reads carry the same records.
     let events = include_bytes!("vectors/events.bin");
-    assert_eq!(decode_event(&events[1113..1150]).unwrap(), answer);
-    assert_eq!(decode_event(&events[1257..1339]).unwrap(), location);
+    assert_eq!(decode_event(&events[1121..1158]).unwrap(), answer);
+    assert_eq!(decode_event(&events[1265..1347]).unwrap(), location);
     let mutations = include_bytes!("vectors/mutations.bin");
     let calls: Vec<Mutation<'_>> = decode_batch(mutations)
         .unwrap()

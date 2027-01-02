@@ -74,7 +74,7 @@ else
     fail "$in_chrome is missing or not executable"
 fi
 grep -qF 'test-in-chrome.sh' "$boundary" || fail "test-boundary.sh does not run the tests through test-in-chrome.sh"
-grep -v '^ *#' "$boundary" | grep -qE '\./kotlin test' && fail "test-boundary.sh still runs kotlin test, which launches Chromium"
+grep -v '^ *#' "$boundary" | grep >/dev/null -cE '\./kotlin test' && fail "test-boundary.sh still runs kotlin test, which launches Chromium"
 app="$(grep -n 'buildWasmJsAppWasmJsDebug$' "$boundary" | head -1 | cut -d: -f1)"
 testbundle="$(grep -n 'buildWasmJsAppWasmJsTestDebug' "$boundary" | head -1 | cut -d: -f1)"
 if [[ -z "$app" || -z "$testbundle" ]] || ((app > testbundle)); then

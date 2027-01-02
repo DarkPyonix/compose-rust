@@ -86,6 +86,9 @@ internal class Win32Window private constructor(
     private val frameNanos: (() -> Long)? = null,
 ) {
 
+    /** The `Window` node this window draws, 0 for a window on its own. */
+    var nodeId = 0
+
     private val reportInput = System.getenv("DXC_REPORT_INPUT") != null
 
     init {
@@ -365,7 +368,7 @@ internal class Win32Window private constructor(
             textScale.receive(event)
             receiveVisibility(this, event)
             // Files let go over the window go to the node under them.
-            routeFileDrop(event)
+            routeFileDrop(nodeId, event)
             modifiers.heard(event)
             scene.receive(event)
             nativeViews.receive(event)
@@ -422,7 +425,7 @@ internal class Win32Window private constructor(
             }
             textScale.receive(event)
             receiveVisibility(this, event)
-            routeFileDrop(event)
+            routeFileDrop(nodeId, event)
             modifiers.heard(event)
             if (!withheld(event)) scene.receive(event)
             nativeViews.receive(event)

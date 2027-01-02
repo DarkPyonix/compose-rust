@@ -37,6 +37,7 @@
 
 pub(crate) mod focus;
 mod functions;
+pub(crate) mod image;
 mod lazy;
 pub(crate) mod lazy_state;
 pub(crate) mod media;
@@ -76,7 +77,7 @@ pub fn theme() -> ThemeHandle {
     ThemeHandle::default()
 }
 pub use crate::asset::AssetId;
-pub use crate::schema::{MediaErrorCode, MediaState};
+pub use crate::schema::{ImageErrorCode, MediaErrorCode, MediaState};
 pub use crate::window::{NodeSize, WindowSafeArea, WindowSize};
 pub use crate::windows::{WindowDragEvent, WindowDragOver, WindowFrame};
 pub use crate::{
@@ -90,6 +91,7 @@ pub use crate::{
     NestedScroll, NestedScrollKinds, NestedScrollPhase, NestedScrollPointer, NestedScrollSource,
 };
 pub use focus::{FocusHandle, use_focus_handle};
+pub use image::ImageFailure;
 pub use media::{MediaController, MediaEvent, MediaFailure, MediaSource, use_media_controller};
 pub use rich::{RichTextState, remember_rich_text_state};
 pub use text_handle::{TextFieldHandle, use_text_field_handle};
@@ -1064,11 +1066,18 @@ impl Modifier {
     }
 
     /// Constrains minimum width in dp, preserving any height constraints.
+    ///
+    /// On a weighted child of a `Row` this is also the least its share can be, in place of the
+    /// width of its content: `min_width(0.0).weight(1.0)` gives equal cells whatever is in them,
+    /// as `flex: 1; min-width: 0` does in CSS. Without it a long word widens its cell.
     pub const fn min_width(self, min: f32) -> Self {
         self.width_in(min, f32::NAN)
     }
 
     /// Constrains minimum height in dp, preserving any width constraints.
+    ///
+    /// On a weighted child of a `Column` this is also the least its share can be, in place of
+    /// the height of its content.
     pub const fn min_height(self, min: f32) -> Self {
         self.height_in(min, f32::NAN)
     }

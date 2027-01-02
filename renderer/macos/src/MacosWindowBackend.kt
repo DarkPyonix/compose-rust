@@ -4,6 +4,7 @@ package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
+import dev.darkpyonix.composerust.runtime.UNNAMED_WINDOW
 import dev.darkpyonix.composerust.runtime.Zoom
 import dev.darkpyonix.composerust.runtime.platformZoomLevelStore
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -56,7 +57,6 @@ import platform.darwin.NSObject
 // torn-off window is being dragged. The events a window hears no longer wait for a turn: the
 // window hands them to its scene from its event handlers.
 
-private const val DEFAULT_TITLE = "compose-rust"
 private const val DEFAULT_WIDTH = 520
 private const val DEFAULT_HEIGHT = 360
 
@@ -126,9 +126,15 @@ class MacosWindowSlot(nodeId: Int, val zoom: Zoom, val osMenu: MacosOsMenuLoop? 
 typealias MacosSceneContent =
     (config: PlatformWindowConfig, window: MacosWindow, frames: MacosSceneFrames, slot: MacosWindowSlot) -> (@Composable () -> Unit)
 
+/**
+ * [frameDrawn] hears every frame of every window but the ones that only blink a text caret.
+ * It is what the idle heap trim counts its quiet time from, so the trim waits until no window
+ * of the application draws.
+ */
 class MacosWindowBackend(
     private val scene: MacosSceneContent? = null,
     private val makeZoom: () -> Zoom = { Zoom(store = platformZoomLevelStore()) },
+    private val frameDrawn: () -> Unit = { rendererIdleTrimmer.noteActivity() },
 ) : WindowBackend {
     override val supportsMultipleWindows: Boolean get() = true
 
@@ -166,7 +172,7 @@ class MacosWindowBackend(
         val x = config.x
         val y = config.y
         val created = MacosWindow(
-            name = config.title.ifEmpty { DEFAULT_TITLE },
+            name = config.title.ifEmpty { UNNAMED_WINDOW },
             width = if (config.width > 0f) wholePoints(config.width) else DEFAULT_WIDTH,
             height = if (config.height > 0f) wholePoints(config.height) else DEFAULT_HEIGHT,
             minimumSize = contentMinimum(wholePoints(config.minWidth), wholePoints(config.minHeight)),
@@ -177,9 +183,11 @@ class MacosWindowBackend(
                 unifiedToolbar = chrome.unifiedToolbar,
             ),
             topLeft = if (x != null && y != null) wholePoints(x) to wholePoints(y) else null,
+            transparent = config.backdrop,
         )
         // Before the content is set, which is when the first frame is drawn.
         val opening = OpeningFrame(created)
+        config.titleBarHeight?.let { created.setTitleBarHeight(it.toDouble()) }
         val frames = MacosSceneFrames()
         // Its own menus, anchored in its own pixels, put up between its frames.
         val osMenu = if (scene != null) MacosOsMenuLoop({ created.window }, created::requestFrame) else null
@@ -188,15 +196,19 @@ class MacosWindowBackend(
         val content = scene?.invoke(config, created, frames, slot)
         if (content != null) {
             created.leaveRightClickMenuToCompose()
-            @Suppress("DEPRECATION")
-            created.setContent(content)
+            created.setRendererContent(content)
+            created.routeFileDrops { slot.nodeId }
             created.listenForReader()
             val previousOnFrameDrawn = created.onFrameDrawn
             created.onFrameDrawn = { width, height ->
                 previousOnFrameDrawn?.invoke(width, height)
                 created.host?.describeForReaders()
                 osMenu?.afterFrame()
+                // A caret going on or off is not activity: a focused field would hold the trim off for ever.
+                if (!created.frameWasCaretBlink) frameDrawn()
             }
+            // The first frame was drawn as the content was set, before anything listened.
+            frameDrawn()
         } else {
             created.initWindow()
         }
@@ -236,7 +248,10 @@ class MacosWindowBackend(
      */
     fun requestWindow(key: String, tabWith: NSWindow? = null): Boolean {
         val listener = application ?: return false
-        val window = open(PlatformWindowConfig(nodeId = 0, restoreKey = key), UnclaimedWindow) as? MacosPlatformWindow
+        // What it will hold is not known yet and cannot change how it was opened, so it is made
+        // like the windows beside it. A page that asks for no material is painted whole.
+        val backdrop = live.any { !it.nativeWindow.opaque }
+        val window = open(PlatformWindowConfig(nodeId = 0, restoreKey = key, backdrop = backdrop), UnclaimedWindow) as? MacosPlatformWindow
             ?: return false
         listener.onWindowRequested(key, window)
         if (window.isClosed) return false
@@ -352,7 +367,7 @@ internal class MacosPlatformWindow(
     }
 
     override fun setTitle(title: String) {
-        if (!closed) native.setTitle(title)
+        if (!closed) native.setTitle(title.ifEmpty { UNNAMED_WINDOW })
     }
 
     override fun setMinimumSize(width: Float, height: Float) {
@@ -371,6 +386,10 @@ internal class MacosPlatformWindow(
         } else {
             native.styleMask and NSWindowStyleMaskResizable.inv()
         }
+    }
+
+    override fun setTitleBarHeight(height: Float?) {
+        if (!closed) macosWindow.setTitleBarHeight(height?.toDouble())
     }
 
     override fun setPosition(x: Float, y: Float) {

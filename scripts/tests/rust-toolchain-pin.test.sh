@@ -49,7 +49,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/rust-toolchain-pin.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 expect_fault() { # description wanted-text workflow-text
     printf '%s\n' "$3" > "$scratch/w.yml"
-    if faults "$scratch/w.yml" | grep -q "$2"; then ok "$1"; else fail "$1 was not reported"; fi
+    if faults "$scratch/w.yml" | grep >/dev/null -c "$2"; then ok "$1"; else fail "$1 was not reported"; fi
 }
 expect_fault "a moving channel in RUST_TOOLCHAIN" "not an exact version" \
 'env:
@@ -76,7 +76,7 @@ printf '%s\n' 'jobs:
       - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
   next:
       - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy' > "$scratch/w.yml"
-if shell_job_faults "$scratch/w.yml" | grep -q "without rustfmt and clippy"; then
+if shell_job_faults "$scratch/w.yml" | grep >/dev/null -c "without rustfmt and clippy"; then
     ok "a shell job without the components"
 else
     fail "a shell job without the components was not reported"

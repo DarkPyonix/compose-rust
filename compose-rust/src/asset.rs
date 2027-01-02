@@ -9,7 +9,9 @@
 //! rides out on the batch the current call produces, and everything after that is the id.
 
 use crate::schema::AssetKind;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 /// The bytes of one registration: compiled into the program, or handed over at run time.
@@ -43,6 +45,103 @@ impl std::ops::Deref for AssetBytes {
         }
     }
 }
+
+/// Where bytes of the program itself are, for a Renderer that reads them in place.
+///
+/// Only [`StaticBytes::new`] makes one, and it takes `'static` bytes. A Renderer that reads
+/// at this address after the call that carried it, or after the asset was released, still
+/// reads the program's own bytes. Bytes the application built or read at run time go away
+/// when they are released, and the compiler refuses them here:
+///
+/// ```compile_fail,E0597
+/// let font: Vec<u8> = vec![0, 1, 0, 0];
+/// let bytes = compose_rust::asset::StaticBytes::new(&font);
+/// ```
+///
+/// ```
+/// static FONT: &[u8] = b"\x00\x01\x00\x00";
+/// let bytes = compose_rust::asset::StaticBytes::new(FONT);
+/// assert_eq!(bytes.len(), 4);
+/// ```
+///
+/// It is a number and a length, and nothing in this crate reads through it. One decoded from
+/// a batch says what the batch said, which need not be true, so an encoder refuses to send it
+/// ([`ProtocolError::DecodedAddress`](crate::protocol::ProtocolError::DecodedAddress)).
+/// The two compare equal when they name the same bytes.
+///
+/// The bytes have to stay for as long as the process does. A library that is unloaded while
+/// the application runs takes its `static` bytes with it, so it must not register a font.
+#[derive(Clone, Copy, Debug)]
+pub struct StaticBytes {
+    address: u64,
+    len: u32,
+    /// Whether an encoder may send it: false for one that was read out of a batch.
+    sendable: bool,
+}
+
+impl PartialEq for StaticBytes {
+    fn eq(&self, other: &Self) -> bool {
+        (self.address, self.len) == (other.address, other.len)
+    }
+}
+
+impl Eq for StaticBytes {}
+
+impl StaticBytes {
+    /// Where `bytes` are. A file of 4 GiB or more, which no record can name, is given the
+    /// length 0, and the Renderer reports it as a file it cannot read.
+    pub fn new(bytes: &'static [u8]) -> Self {
+        Self {
+            address: bytes.as_ptr() as usize as u64,
+            len: u32::try_from(bytes.len()).unwrap_or(0),
+            sendable: true,
+        }
+    }
+
+    /// What a record said, for the decoder.
+    pub(crate) const fn decoded(address: u64, len: u32) -> Self {
+        Self {
+            address,
+            len,
+            sendable: false,
+        }
+    }
+
+    /// A record of the protocol vectors, which names no memory: no address, or no length.
+    pub(crate) const fn naming_nothing(address: u64, len: u32) -> Self {
+        assert!(address == 0 || len == 0);
+        Self {
+            address,
+            len,
+            sendable: true,
+        }
+    }
+
+    pub(crate) const fn sendable(&self) -> bool {
+        self.sendable
+    }
+
+    pub fn address(&self) -> u64 {
+        self.address
+    }
+
+    pub fn len(&self) -> u32 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// Whether the Renderer of this target reads a font in the program where it is. The Android,
+/// iOS and web ones read a font into memory of their own whatever they are given, and the
+/// web's Skia cannot see the Host's address at all.
+const READS_FONTS_IN_PLACE: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows"
+));
 
 impl AssetKind {
     /// The picture format the bytes' header names, or `None` where it names none this
@@ -139,6 +238,24 @@ pub(crate) struct PendingAsset {
     pub(crate) bytes: AssetBytes,
 }
 
+impl PendingAsset {
+    /// Where the font file is, when it is part of the program and this target's Renderer
+    /// reads it there. `None` is an asset that is copied into the batch: bytes the registry
+    /// owns, any other kind of asset, and a font list, which is not a font file.
+    pub(crate) fn font_in_place(&self) -> Option<StaticBytes> {
+        match self.bytes {
+            AssetBytes::Static(bytes)
+                if READS_FONTS_IN_PLACE
+                    && self.kind == AssetKind::Font
+                    && !bytes.starts_with(&crate::fonts::FONT_STACK_MAGIC) =>
+            {
+                Some(StaticBytes::new(bytes))
+            }
+            _ => None,
+        }
+    }
+}
+
 thread_local! {
     /// What has been registered, so the same picture asked for twice is one registration.
     ///
@@ -157,6 +274,20 @@ thread_local! {
     /// because a released id leaves a hole and the next registration must not reuse it:
     /// a stale `Paint` would then silently name a different brush.
     static LAST_ID: Cell<u32> = const { Cell::new(0) };
+    /// Whether the batch being made carries the fonts of `LAZY` too: see [`with_lazy_sent`].
+    static LAZY_SENT: Cell<bool> = const { Cell::new(false) };
+    /// The registrations that [`AssetHold`]s keep. One that nobody holds is not here.
+    static HELD: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What keeps one held registration.
+struct Held {
+    asset_id: u32,
+    /// How many [`AssetHold`]s there are.
+    holds: usize,
+    /// [`asset`], [`register_owned`] or [`lazy_asset`] handed the id out as well, so it stays
+    /// after the last hold, until it is released by name.
+    standing: bool,
 }
 
 /// The id [`asset`] returns for a registered picture, and what an `Image` or an icon
@@ -180,9 +311,129 @@ pub type AssetId = u32;
 /// `include_bytes!` is what an application almost always has.
 pub fn asset(kind: AssetKind, bytes: &'static [u8]) -> u32 {
     if let Some(id) = REGISTERED.with_borrow(|registered| registered_id(registered, bytes)) {
+        keep_until_released(id);
         return id;
     }
     register(kind, AssetBytes::Static(bytes))
+}
+
+/// The id was handed out by a call that nothing counts, so the last hold does not end it.
+fn keep_until_released(asset_id: u32) {
+    HELD.with_borrow_mut(|held| {
+        if let Some(entry) = held.iter_mut().find(|entry| entry.asset_id == asset_id) {
+            entry.standing = true;
+        }
+    });
+}
+
+/// One place's share in a registered picture, font or brush, made with [`hold`].
+///
+/// The bytes stay registered while any hold on them is left. A clone is one more share, and
+/// dropping a share gives it back.
+///
+/// It belongs to the thread that made it, because registrations do. Make it on the UI
+/// thread: where the application starts on another thread, what was held before the UI
+/// started stays registered for as long as the UI runs.
+#[derive(Debug, Eq, PartialEq)]
+pub struct AssetHold {
+    asset_id: AssetId,
+    of_this_thread: PhantomData<*const ()>,
+}
+
+impl AssetHold {
+    /// The id an [`Image`](fn@crate::ui::Image), an icon or a font list names the bytes by.
+    /// It is good for as long as a hold is left.
+    pub fn id(&self) -> AssetId {
+        self.asset_id
+    }
+}
+
+impl Clone for AssetHold {
+    fn clone(&self) -> Self {
+        HELD.with_borrow_mut(|held| {
+            if let Some(entry) = held
+                .iter_mut()
+                .find(|entry| entry.asset_id == self.asset_id)
+            {
+                entry.holds += 1;
+            }
+        });
+        Self {
+            asset_id: self.asset_id,
+            of_this_thread: PhantomData,
+        }
+    }
+}
+
+impl Drop for AssetHold {
+    fn drop(&mut self) {
+        // A hold kept in a thread's own storage can outlive the registry as the thread ends,
+        // and there is nothing left to give back then.
+        let last = HELD.try_with(|held| {
+            let mut held = held.borrow_mut();
+            let at = held
+                .iter()
+                .position(|entry| entry.asset_id == self.asset_id)?;
+            held[at].holds -= 1;
+            (held[at].holds == 0).then(|| held.swap_remove(at))
+        });
+        if let Ok(Some(Held {
+            standing: false, ..
+        })) = last
+        {
+            forget(self.asset_id);
+        }
+    }
+}
+
+/// Registers bytes for as long as the returned value, or a clone of it, is kept.
+///
+/// This is for a place that means to let go: a picture an agent sent, or one drawn in a
+/// colour the user may change. Two places that hold the same bytes share one id, and the
+/// Renderer drops its copy when the last of them lets go. In a component, keep the hold with
+/// `remember_with_key`, so that leaving the screen drops it:
+///
+/// ```ignore
+/// let picture = remember_with_key(svg.clone(), || hold(AssetKind::Svg, svg.into_bytes()));
+/// Image!(picture.id());
+/// ```
+///
+/// Bytes that [`asset`], [`register_owned`] or [`lazy_asset`] was given too, before or after,
+/// stay until [`release_asset`] or [`release_owned`] is called for them, whatever becomes of the
+/// holds. While a hold is left, that call ends only their own share, and the last hold sends the
+/// release.
+pub fn hold(kind: AssetKind, bytes: impl Into<Cow<'static, [u8]>>) -> AssetHold {
+    let bytes = bytes.into();
+    let known = REGISTERED.with_borrow(|registered| match &bytes {
+        Cow::Borrowed(bytes) => registered_id(registered, bytes),
+        Cow::Owned(bytes) => id_of_content(registered, bytes),
+    });
+    // `lazy_asset` handed an id out without registering anything yet, which counts the same.
+    let standing = known.is_some()
+        || LAZY.with_borrow(|lazy| lazy.iter().any(|(known, _, _)| **known == *bytes));
+    let asset_id = known.unwrap_or_else(|| {
+        register(
+            kind,
+            match bytes {
+                Cow::Borrowed(bytes) => AssetBytes::Static(bytes),
+                Cow::Owned(bytes) => AssetBytes::Owned(Arc::from(bytes)),
+            },
+        )
+    });
+    HELD.with_borrow_mut(
+        |held| match held.iter_mut().find(|entry| entry.asset_id == asset_id) {
+            Some(entry) => entry.holds += 1,
+            None => held.push(Held {
+                asset_id,
+                holds: 1,
+                standing,
+            }),
+        },
+    );
+    AssetHold {
+        asset_id,
+        of_this_thread: PhantomData,
+    }
 }
 
 /// Registers bytes no registration holds yet, under the id `lazy_asset` gave them or a new one.
@@ -241,6 +492,7 @@ fn register(kind: AssetKind, bytes: AssetBytes) -> u32 {
 /// time, so this can run in a component body.
 pub fn lazy_asset(kind: AssetKind, bytes: &'static [u8]) -> u32 {
     if let Some(id) = REGISTERED.with_borrow(|registered| registered_id(registered, bytes)) {
+        keep_until_released(id);
         return id;
     }
     if let Some(id) = LAZY.with_borrow(|lazy| {
@@ -323,12 +575,8 @@ pub(crate) fn want(asset_id: u32) -> bool {
 /// The content comparison runs first, so building the same gradient on every render keeps
 /// one copy. Only bytes nobody has registered before are kept.
 pub fn register_owned(kind: AssetKind, bytes: Vec<u8>) -> u32 {
-    if let Some(id) = REGISTERED.with_borrow(|registered| {
-        registered
-            .iter()
-            .find(|(known, _, _)| **known == *bytes.as_slice())
-            .map(|(_, id, _)| *id)
-    }) {
+    if let Some(id) = REGISTERED.with_borrow(|registered| id_of_content(registered, &bytes)) {
+        keep_until_released(id);
         return id;
     }
     register(kind, AssetBytes::Owned(Arc::from(bytes)))
@@ -346,7 +594,14 @@ fn registered_id(registered: &[(AssetBytes, u32, AssetKind)], bytes: &'static [u
     registered
         .iter()
         .find(|(known, _, _)| known.is(bytes))
-        .or_else(|| registered.iter().find(|(known, _, _)| **known == *bytes))
+        .map(|(_, id, _)| *id)
+        .or_else(|| id_of_content(registered, bytes))
+}
+
+fn id_of_content(registered: &[(AssetBytes, u32, AssetKind)], bytes: &[u8]) -> Option<u32> {
+    registered
+        .iter()
+        .find(|(known, _, _)| **known == *bytes)
         .map(|(_, id, _)| *id)
 }
 
@@ -360,8 +615,47 @@ fn registered_id(registered: &[(AssetBytes, u32, AssetKind)], bytes: &'static [u
 /// sends one. Returns false, and sends nothing, for an id that is not registered as
 /// `kind` or was already released. Releasing a picture a node still draws is the caller's
 /// mistake, reported by the Renderer as a protocol error rather than a crash.
+///
+/// Where the same bytes can be shown by another part of the application, use [`hold`]: this
+/// takes them from everyone who only registered them. An [`AssetHold`] keeps them.
 pub fn release_owned(asset_id: u32, kind: AssetKind) -> bool {
     release(asset_id, kind)
+}
+
+/// Runs `compose`, and sends every font set aside by [`lazy_asset`] with the batch it makes.
+///
+/// A picture drawn without a window is one batch, and the Host is gone when the Renderer finds
+/// that it needs a font, so there is nobody left to ask. The fonts stay set aside: a window's
+/// Host on this thread still keeps them until its Renderer asks.
+pub(crate) fn with_lazy_sent<T>(compose: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            LAZY_SENT.set(false);
+        }
+    }
+    LAZY_SENT.set(true);
+    let _reset = Reset;
+    compose()
+}
+
+/// Queues the fonts set aside that no registration has sent already.
+fn queue_lazy() {
+    REGISTERED.with_borrow(|registered| {
+        LAZY.with_borrow(|lazy| {
+            QUEUE.with_borrow_mut(|queue| {
+                queue.extend(
+                    lazy.iter()
+                        .filter(|(_, id, _)| !registered.iter().any(|(_, known, _)| known == id))
+                        .map(|&(bytes, asset_id, kind)| PendingAsset {
+                            asset_id,
+                            kind,
+                            bytes: AssetBytes::Static(bytes),
+                        }),
+                );
+            });
+        });
+    });
 }
 
 /// Hands every queued registration to `emit` and empties the queue.
@@ -369,6 +663,9 @@ pub fn release_owned(asset_id: u32, kind: AssetKind) -> bool {
 /// The buffer is moved out and put back, so the steady state, where nothing new has been
 /// registered, touches an empty `Vec` and allocates nothing.
 pub(crate) fn drain(mut emit: impl FnMut(&PendingAsset)) {
+    if LAZY_SENT.get() {
+        queue_lazy();
+    }
     let mut taken = QUEUE.with_borrow_mut(std::mem::take);
     if taken.is_empty() {
         return;
@@ -387,30 +684,50 @@ pub(crate) fn drain(mut emit: impl FnMut(&PendingAsset)) {
 /// Lets go of one registration and queues the release for the Renderer.
 ///
 /// Returns whether anything was released: false for an id that was never registered or
-/// was already released. A registration still waiting for its batch is simply dropped,
+/// was already released, and for one that only holds keep. With holds left the bytes stay,
+/// and the last of those sends the release. A registration still waiting for its batch is simply dropped,
 /// because the Renderer never heard of it and a release for it would be a protocol error.
 /// The id is not handed out again, so a copy of the old `Paint` stays a dangling name
 /// (reported as a protocol error) and never silently names a different asset.
 pub(crate) fn release(asset_id: u32, kind: AssetKind) -> bool {
-    let removed = REGISTERED.with_borrow_mut(|registered| {
-        let at = registered
+    let registered = REGISTERED.with_borrow(|registered| {
+        registered
             .iter()
-            .position(|(_, id, known)| *id == asset_id && *known == kind)?;
-        registered.remove(at);
-        Some(())
+            .any(|(_, id, known)| *id == asset_id && *known == kind)
     });
-    if removed.is_none() {
+    if !registered {
         return false;
     }
-    let was_waiting = QUEUE.with_borrow_mut(|queue| {
+    let held = HELD.with_borrow_mut(|held| {
+        held.iter_mut()
+            .find(|entry| entry.asset_id == asset_id)
+            .map(|entry| std::mem::take(&mut entry.standing))
+    });
+    if let Some(was_standing) = held {
+        return was_standing;
+    }
+    forget(asset_id);
+    true
+}
+
+/// Takes a registration out and tells the Renderer, if the Renderer ever heard of it.
+///
+/// A hold kept in a thread's own storage is dropped as the thread ends, and by then any of
+/// these lists may be gone, in no order to rely on. One that is gone has nothing to give back,
+/// and asking for it any other way would end the process.
+fn forget(asset_id: u32) {
+    let _ = REGISTERED.try_with(|registered| {
+        registered.borrow_mut().retain(|(_, id, _)| *id != asset_id);
+    });
+    let was_waiting = QUEUE.try_with(|queue| {
+        let mut queue = queue.borrow_mut();
         let before = queue.len();
         queue.retain(|pending| pending.asset_id != asset_id);
         queue.len() != before
     });
-    if !was_waiting {
-        RELEASES.with_borrow_mut(|releases| releases.push(asset_id));
+    if was_waiting != Ok(true) {
+        let _ = RELEASES.try_with(|releases| releases.borrow_mut().push(asset_id));
     }
-    true
 }
 
 /// Lets go of a registered font or picture, so the Renderer drops its copy.
@@ -422,7 +739,8 @@ pub(crate) fn release(asset_id: u32, kind: AssetKind) -> bool {
 /// ```
 ///
 /// The release rides out on the next batch as `ReleaseAsset`. Returns false for an id that
-/// was never registered or was already released. A registration still waiting for its batch
+/// was never registered or was already released, and for one that only an [`AssetHold`] keeps.
+/// While a hold is left the bytes stay. A registration still waiting for its batch
 /// is dropped instead, because the Renderer never heard of it. The id is not handed out
 /// again: text that still names it falls back to the next font in its list, and the
 /// Renderer reports a protocol error once. Registering the same bytes again gives a new id.
@@ -506,6 +824,7 @@ pub fn reset_assets() {
     QUEUE.with_borrow_mut(Vec::clear);
     RELEASES.with_borrow_mut(Vec::clear);
     LAZY.with_borrow_mut(Vec::clear);
+    HELD.with_borrow_mut(Vec::clear);
     LAST_ID.set(0);
 }
 

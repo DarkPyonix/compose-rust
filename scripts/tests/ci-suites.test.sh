@@ -23,8 +23,10 @@
 #   all,memory_report is every job but publish_schema_renderer.
 # - `publish_schema_renderer` uploads the renderers for the commit's schema to the renderer-dev
 #   release, so it runs only when named: all, an empty input, fast, measure, owner_checks and
-#   memory_report leave it out. Named alone it runs that job and nothing else (it builds its
-#   own Windows kit, so it brings no windows_static_kit), and a list with it adds it.
+#   memory_report leave it out. Named alone it runs that job and test_apple_silicon, the Rust
+#   checks on an arm64 Mac, and nothing else (it builds its own Windows kit, so it brings no
+#   windows_static_kit), and a list with it adds them. `all` has test_apple_silicon as well;
+#   `test` alone and `fast` leave it out, because arm64 Macs are scarce.
 set -eu
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 suites="$root/scripts/ci-suites.sh"
@@ -158,11 +160,14 @@ for default in all '' fast measure all,measure owner_checks memory_report test_m
     [[ "$(on "$default")" != *"publish_schema_renderer"* ]] &&
         ok "'$default' leaves the renderer-dev upload out" || fail "'$default' ran publish_schema_renderer: $(on "$default")"
 done
-[[ "$(on publish_schema_renderer)" == "publish_schema_renderer " && "$(measures publish_schema_renderer)" == false ]] &&
-    ok "publish_schema_renderer alone runs only that job, without the Windows kit" ||
+[[ "$(on publish_schema_renderer)" == "publish_schema_renderer test_apple_silicon " && "$(measures publish_schema_renderer)" == false ]] &&
+    ok "publish_schema_renderer alone runs that job and the Rust checks on Apple silicon, without the Windows kit" ||
     fail "publish_schema_renderer ran $(on publish_schema_renderer), measure=$(measures publish_schema_renderer)"
-[[ "$(on 'test, publish_schema_renderer')" == "publish_schema_renderer test " ]] &&
+[[ "$(on 'test, publish_schema_renderer')" == "publish_schema_renderer test test_apple_silicon " ]] &&
     ok "a list with publish_schema_renderer adds it" || fail "the list ran $(on 'test, publish_schema_renderer')"
+[[ "$(on all)" == *" test_apple_silicon "* && "$(on test)" == "test " ]] &&
+    ok "all has the Rust checks on Apple silicon, and test alone does not" ||
+    fail "all ran $(on all), test ran $(on test)"
 grep -qE '^    uses: \./\.github/workflows/publish-schema-renderer\.yml$' "$root/.github/workflows/ci.yml" &&
     ok "ci.yml calls publish-schema-renderer.yml" || fail "ci.yml does not call publish-schema-renderer.yml"
 grep -qE '^    uses: \./\.github/workflows/test-memory-report\.yml$' "$root/.github/workflows/ci.yml" &&

@@ -24,10 +24,12 @@ install-notes.txt), but once it is open nothing else differs.
 """
 
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import plist as plists
@@ -227,15 +229,16 @@ def sign(app):
     app = Path(app)
     contents = app / "Contents"
 
-    macos = contents / "MacOS"
-    if macos.is_dir():
-        for path in sorted(macos.rglob("*")):
-            if path.is_file() and not path.is_symlink() and is_mach_o(path):
-                _codesign(path)
-
-    libraries = contents / "Frameworks" / "lib"
-    if libraries.is_dir():
-        for path in sorted(libraries.rglob("*")):
+    # Signing the main executable signs the bundle, and codesign refuses that while other code
+    # in it is unsigned, which is how the linker leaves everything it makes for Intel. So the
+    # main executable is left to the last line, which signs it with the app.
+    main = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleExecutable"]
+    for folder in (contents / "Frameworks" / "lib", contents / "MacOS"):
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.rglob("*")):
+            if path == contents / "MacOS" / main:
+                continue
             if path.is_file() and not path.is_symlink() and is_mach_o(path):
                 _codesign(path)
 
@@ -259,6 +262,29 @@ def image_kilobytes(files):
     return files + files // 4 + 64 * 1024
 
 
+# How long to wait before each further try at an image macOS was too busy to make.
+BUSY_WAITS = (2, 4, 8)
+
+
+def create_image(command):
+    """Runs `hdiutil create`, again when its answer is "Resource busy".
+
+    That answer says another process held the image's device or volume at that moment, as
+    the system's own indexing does, and nothing about the files. Any other answer ends it at
+    once, and so does this one after the last wait. Each further try is reported."""
+    for wait in (*BUSY_WAITS, None):
+        try:
+            return run(command)
+        except PackagingError as error:
+            if wait is None or "hdiutil: create failed - Resource busy" not in str(error):
+                raise
+            print(
+                f"warning: hdiutil create answered \"Resource busy\"; trying again in {wait} seconds",
+                file=sys.stderr,
+            )
+            time.sleep(wait)
+
+
 def dmg(app, out, volume_name):
     """A disk image for the first install: the app, a link to /Applications, and the notes
     that say how to open an application macOS cannot attribute to a developer."""
@@ -276,7 +302,7 @@ def dmg(app, out, volume_name):
         files = files_kilobytes(staging)
         size = image_kilobytes(files)
         try:
-            run(
+            create_image(
                 [
                     "hdiutil", "create", "-volname", volume_name, "-srcfolder", str(staging),
                     "-size", f"{size}k", "-ov", "-format", "UDZO", str(out),

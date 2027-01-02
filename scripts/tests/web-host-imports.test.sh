@@ -13,7 +13,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 target=wasm32-unknown-unknown
 if ! command -v rustup >/dev/null 2>&1 ||
-    ! rustup target list --installed | grep -qx "$target"; then
+    ! rustup target list --installed | grep >/dev/null -cx "$target"; then
     echo "skip  the web Host's imports (rustup target add $target)"
     exit 0
 fi

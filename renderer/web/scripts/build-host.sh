@@ -55,7 +55,7 @@ for argument in "$@"; do
 done
 
 target=wasm32-unknown-unknown
-if ! rustup target list --installed | grep -qx "$target"; then
+if ! rustup target list --installed | grep >/dev/null -cx "$target"; then
     echo "no $target toolchain; run: rustup target add $target" >&2
     exit 1
 fi

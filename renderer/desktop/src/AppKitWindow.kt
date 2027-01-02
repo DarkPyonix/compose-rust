@@ -59,6 +59,8 @@ import org.thisisthepy.compose.window.graalvm.macos.registerFrameCallback
 import org.thisisthepy.compose.window.graalvm.macos.setAppearanceCode
 import org.thisisthepy.compose.window.graalvm.macos.setApplicationIcon
 import org.thisisthepy.compose.window.graalvm.macos.setPointerShape
+import org.thisisthepy.compose.window.graalvm.macos.setTitle
+import org.thisisthepy.compose.window.graalvm.macos.setTitleBarHeight
 import org.thisisthepy.compose.window.graalvm.macos.ACCESSIBILITY_ACTION_EVENT
 import org.thisisthepy.compose.window.graalvm.macos.takeAccessibilityArgument
 
@@ -133,9 +135,7 @@ private fun chromeForNextWindow(chrome: MacosWindowChrome) = configureNativeWind
  * watches.
  */
 internal fun runAppKitWindow(autoExitMillis: Long? = null) {
-    // The window is a real one with the desktop behind it, so a design that draws glass
-    // can let that show through.
-    installNativeWindowHooks(backdropSupported = true)
+    installNativeWindowHooks()
     // The Host is started before there is a window, because what the window should look
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
@@ -145,12 +145,27 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // first batch can already ask for one.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
+    host.table.assets.iconSide = DOCK_ICON_SIDE
+    // The first batch brings the application's icon, which is made smaller as it arrives, and no
+    // window is open yet.
+    dev.darkpyonix.composerust.ui.connectGraphics()
     host.start()
     var exitRequested = false
-    val singleWindow = SingleWindowSession(host, onExit = { exitRequested = true })
+    // Asked for as the session attaches, before there is a window, and again whenever the
+    // application changes it.
+    var titleBarHeight: Float? = null
+    var titleBarHeightChanged: (() -> Unit)? = null
+    val singleWindow = SingleWindowSession(
+        host,
+        onExit = { exitRequested = true },
+        onTitleBarHeight = { height ->
+            titleBarHeight = height
+            titleBarHeightChanged?.invoke()
+        },
+    )
     singleWindow.attach()
     val asked = host.table.window
-    val options = nativeWindowOptions(host, backdropSupported = true)
+    val options = nativeWindowOptions(singleWindow, backdropSupported = true)
     val backdrop = options.backdrop
     val minimum = contentMinimum(options.minWidth, options.minHeight)
     configureNativeWindow(
@@ -184,6 +199,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     )
     val appearance = WindowSchemeFollower { scheme -> window.setAppearanceCode(windowAppearanceCode(scheme)) }
     appearance.follow(host.table.theme)
+    // Before the title bar is measured, so the first frame is laid out around the asked height.
+    titleBarHeight?.let(window::setTitleBarHeight)
     val context = org.jetbrains.skia.DirectContext.makeMetal(window.device, window.queue)
     // A smaller Skia resource cache, for a soak that measures how much of what it holds is
     // that cache, and capped at 16 MB by default so blur scratch textures do not accumulate
@@ -208,6 +225,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val caption = androidx.compose.runtime.mutableStateOf(
         window.captionStrip(chrome) ?: dev.darkpyonix.composerust.runtime.WindowCaption.None,
     )
+    titleBarHeightChanged = {
+        window.setTitleBarHeight(titleBarHeight)
+        window.captionStrip(chrome)?.let { caption.value = it }
+    }
     val textInput = NativeTextInput()
     val synthetic = System.getenv("DXC_SYNTH")?.let { SyntheticInput(it) }
     val semantics = NativeSemantics { elements ->
@@ -270,6 +291,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.foundation.LocalContextMenuRepresentation provides menu,
             dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
+            // The window was opened with the desktop behind it only where the tree asked.
+            dev.darkpyonix.composerust.runtime.LocalWindowShowsDesktop provides backdrop,
         ) {
             dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
                 NativeWindowContent(
@@ -277,6 +300,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                     caption.value.copy(fullSize = asked?.chrome == Chrome.FullSize),
                     actions = null,
                     session = singleWindow,
+                    setTitle = window::setTitle,
                 )
             }
         }
@@ -286,7 +310,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val started = System.nanoTime()
     val dockIcon = DockIcon<androidx.compose.ui.graphics.ImageBitmap>(
         lookup = { id ->
-            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.bitmap
+            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.icon
         },
         apply = { picture ->
             iconPixels(picture)?.let { (pixels, width, height) ->
@@ -367,7 +391,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                 event.kind == WindowEvent.FILES_DROPPED ||
                 event.kind == WindowEvent.FILES_EXITED
             ) {
-                routeFileDrop(event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
+                routeFileDrop(0, event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
                     readDroppedPaths()
                 }
             }

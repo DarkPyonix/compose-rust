@@ -70,6 +70,7 @@ internal class LinuxWindowBackend(
 
     override fun open(config: PlatformWindowConfig, listener: PlatformWindowListener): PlatformWindow? {
         val window = LinuxWindow.open(windowConfigOf(config), work, makeZoom()) ?: return null
+        window.nodeId = config.nodeId
         window.colorScheme = config.colorScheme
         window.platformListener = listener
         window.setZoomLevel(config.zoomLevel ?: window.zoom.level)

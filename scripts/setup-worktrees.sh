@@ -67,14 +67,14 @@ config_body() {
 # Whether a cargo config sets a build directory. Cargo spells it target-dir under [build];
 # the underscore spelling is accepted too and is easy to write by accident.
 sets_target_dir() {
-    config_body "$1" | grep -qE '^[[:space:]]*target[-_]dir[[:space:]]*='
+    config_body "$1" | grep >/dev/null -cE '^[[:space:]]*target[-_]dir[[:space:]]*='
 }
 
 # Whether the file says nothing except which build directory to use, which is true of the
 # one this script used to write and of nothing a person would have put there on purpose.
 # A config with anything else in it gets reported rather than edited: it is not ours.
 only_sets_target_dir() {
-    ! config_body "$1" | grep -qvE '^[[:space:]]*(\[build\]|target[-_]dir[[:space:]]*=.*)$'
+    ! config_body "$1" | grep >/dev/null -cvE '^[[:space:]]*(\[build\]|target[-_]dir[[:space:]]*=.*)$'
 }
 
 handle() {

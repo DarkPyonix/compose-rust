@@ -90,7 +90,7 @@ done <<< "$asked"
 grep -q 'org\.jetbrains\.compose\.' "$module" &&
     fail "the windows module still names a JetBrains Compose coordinate, which the fork no longer publishes for mingwX64"
 awk '/^    mingwX64\)/ { inside = 1; next } inside && /;;/ { exit } inside' "$compose_script" |
-    grep -q 'publish_targets=(mingwX64)' || fail "build-compose.sh does not publish mingwX64 through the fork's publish-local.sh"
+    grep >/dev/null -c 'publish_targets=(mingwX64)' || fail "build-compose.sh does not publish mingwX64 through the fork's publish-local.sh"
 
 # The Windows pin has to be one with the skiko build in it, and the script has to run that
 # build before Compose, which resolves skiko from the local repository.

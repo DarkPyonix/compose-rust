@@ -5,6 +5,13 @@
 // crate, where its own composables are written.
 extern crate self as compose_rust;
 
+/// What only an Android application can ask for.
+#[cfg(all(target_os = "android", feature = "webview"))]
+pub mod android {
+    pub use crate::web_screen::{
+        WebScreen, WebScreenClosed, WebScreenError, WebScreenHandle, open_web_screen,
+    };
+}
 pub mod animation;
 pub mod app_state;
 pub mod asset;
@@ -60,6 +67,15 @@ pub mod tokens;
 pub mod ui;
 #[doc(hidden)]
 pub mod web_event_buffer;
+/// The page in a process of its own that `android` offers. Its rules are plain Rust, so the
+/// tests run them on every system.
+#[cfg(any(test, all(target_os = "android", feature = "webview")))]
+mod web_screen;
+/// Generated JNI shims for `web_screen`, beside the boundary's. Their Kotlin half is only in an
+/// application built with the `webview` feature, so they are too.
+#[cfg(all(target_os = "android", feature = "webview"))]
+#[path = "web_screen_jni.gen.rs"]
+mod web_screen_jni;
 #[cfg(feature = "webview")]
 pub mod web_view;
 pub mod window;
@@ -76,7 +92,7 @@ pub use app_state::{
     AppLifecycle, AppLifecycleSubscription, PowerModeSubscription, app_lifecycle, power_mode,
     subscribe_app_lifecycle, subscribe_power_mode,
 };
-pub use asset::{AssetId, asset, lazy_asset, release_asset};
+pub use asset::{AssetHold, AssetId, asset, lazy_asset, release_asset};
 pub use boundary::{
     Host, LaunchBuilder, MutationBatch, RendererApi, RuntimeFactory, demo_theme, demo_theme_for,
     install_renderer_api, launch_runtime, request_frame_from_worker,
