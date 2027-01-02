@@ -19,6 +19,9 @@ internal class WebScreenOrigins(origins: List<String>, private val loopbackOnly:
         return origin in allowed && (!loopbackOnly || isLoopback(origin))
     }
 
+    /** Every origin the page may be at. */
+    fun all(): List<String> = allowed.filter(::allows)
+
     private fun isLoopback(origin: String): Boolean {
         val authority = origin.substringAfter("://")
         val host = if (authority.startsWith("[")) authority.substringBefore("]") + "]" else authority.substringBefore(":")

@@ -645,8 +645,8 @@ class ProtocolVectorsTest {
             ),
             // The media players' 19 records come after them (two creations, fourteen
             // properties and three commands), then two fonts named by address, and the web
-            // view's 31 after those.
-            mutations.dropLast(19 + 2 + 31).takeLast(2),
+            // view's 31 after those, and a list item's index.
+            mutations.dropLast(19 + 2 + 31 + 1).takeLast(2),
             "the two properties come after every older record, and the media records follow",
         )
         val bytes = vectorFile("events.bin").readBytes()

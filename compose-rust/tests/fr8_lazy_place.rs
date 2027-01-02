@@ -6,8 +6,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use compose_rust::ComposeHost;
-use compose_rust::protocol::{HostEvent, Mutation, decode_batch, decode_event, encode_event};
-use compose_rust::schema::{EventPayload, PropertyKind, PropertyValue};
+use compose_rust::protocol::{
+    HostEvent, Mutation, PropertyValue, decode_batch, decode_event, encode_event,
+};
+use compose_rust::runtime::{mutable_state_of, remember};
+use compose_rust::schema::{EventPayload, PropertyKind};
 use compose_rust::ui::*;
 use support::Tree;
 
