@@ -137,6 +137,19 @@ internal fun Node.setsOwnPadding(): Boolean =
             it is ProtocolModifier.PaddingRole
     }
 
+/** How far the paddings the Host set itself hold the content from the container's top edge. */
+internal fun Node.ownPaddingTop(theme: ResolvedTheme): Dp =
+    modifiers.fold(0.dp) { top, modifier ->
+        val padding = when (modifier) {
+            is ProtocolModifier.Padding -> modifier.value.dp
+            is ProtocolModifier.PaddingEach -> modifier.top.dp
+            is ProtocolModifier.PaddingRole -> theme.space(modifier.role)
+            else -> 0.dp
+        }
+        // Written so that a padding that is not a number counts for nothing.
+        if (padding > 0.dp) top + padding else top
+    }
+
 /**
  * Background, corner, stroke, resting height and inner padding for a container role.
  *
