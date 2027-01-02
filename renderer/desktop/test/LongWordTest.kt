@@ -125,6 +125,29 @@ class LongWordTest {
         assertTrue(line.width <= WIDEST, "also for text that does not wrap, got ${line.width}")
     }
 
+    /**
+     * The narrowest answer costs no more than laying the word out to be drawn. Held against
+     * that and not against a number of milliseconds, which a slow machine would change.
+     */
+    @Test
+    fun nfr9_the_narrowest_a_long_word_can_be_costs_no_more_than_drawing_it() = runComposeUiTest {
+        startHost(FakeHostConnection(listOf(Mutation.Create(PAGE, WidgetKind.Column))), Density(1f))
+        fun timed(constraint: Int, width: Float): Long {
+            val started = System.nanoTime()
+            val (_, results) = measure(MeasureRequests().text(LONG_WORD, constraint = constraint, width = width))
+            val took = System.nanoTime() - started
+            assertTrue(results.single().lineCount > 1, "the word is broken into lines")
+            return took
+        }
+        // Once each first, so that neither pays for loading the font and the classes.
+        repeat(2) { round ->
+            val drawn = timed(MeasureRecords.CONSTRAINT_AT_MOST, 400f)
+            val narrowest = timed(MeasureRecords.CONSTRAINT_MIN_CONTENT, 0f)
+            println("nfr9 long word: ${drawn / 1_000_000} ms at 400, ${narrowest / 1_000_000} ms the narrowest")
+            if (round > 0) assertTrue(narrowest <= drawn, "the narrowest took $narrowest ns, laying it out at 400 $drawn ns")
+        }
+    }
+
     /** A long answer is taller than a layout constraint can hold. The box the Host sized for it is drawn. */
     @Test
     fun nfr7_a_box_taller_than_a_constraint_can_hold_is_drawn() {

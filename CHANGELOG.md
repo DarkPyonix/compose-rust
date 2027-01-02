@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Asking how narrow a very long word can be no longer stops the window
+
+The measure call laid a word too wide for a layout out at the width of one letter, a line to each. That took 5.5 seconds for 60,000 letters. It counts the letters now (#1445).
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
