@@ -63,7 +63,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -113,6 +112,7 @@ import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.runtime.LocalWindowNodeId
+import dev.darkpyonix.composerust.runtime.LocalWindowSizeClass
 import dev.darkpyonix.composerust.runtime.WindowDropTargets
 import dev.darkpyonix.composerust.runtime.tearOff
 import dev.darkpyonix.composerust.runtime.LocalZoom
@@ -120,17 +120,17 @@ import dev.darkpyonix.composerust.runtime.islandDensity
 import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.design.ContainerRole
-import androidx.compose.ui.graphics.Shape
+import dev.darkpyonix.composerust.foundation.buttonLook
 import dev.darkpyonix.composerust.foundation.containerShape
+import dev.darkpyonix.composerust.foundation.openingRole
 import dev.darkpyonix.composerust.protocol.SemanticsRole
 import dev.darkpyonix.composerust.ui.accessibility
 import dev.darkpyonix.composerust.ui.activeOptionName
 import dev.darkpyonix.composerust.ui.declaredSemanticsRole
 import dev.darkpyonix.composerust.foundation.behindModal
 import dev.darkpyonix.composerust.ui.offersFocusAction
-import dev.darkpyonix.composerust.ui.PressScale
-import dev.darkpyonix.composerust.ui.pressable
-import dev.darkpyonix.composerust.ui.resolvedShape
+import dev.darkpyonix.composerust.ui.NodePress
+import dev.darkpyonix.composerust.ui.NodeSurface
 import dev.darkpyonix.composerust.design.ToggleRole
 import dev.darkpyonix.composerust.design.LocalDesignTheme
 import dev.darkpyonix.composerust.design.LocalGlassDepth
@@ -274,11 +274,32 @@ internal val CLICKABLE_CONTAINERS = setOf(
     WidgetKind.ScrollRow,
 )
 
-/** The outline a pressable container is drawn in, which hover and focus follow. */
-private fun Node.pressedShape(theme: ResolvedTheme): Shape = when (widget) {
-    WidgetKind.Card -> containerShape(theme.rules.container(ContainerRole.Card, theme), theme)
-    WidgetKind.Surface -> containerShape(theme.rules.container(ContainerRole.Surface, theme), theme)
-    else -> modifiers.resolvedShape(theme)
+/**
+ * The surface this node's widget is drawn on, or null for one whose modifiers draw all of it.
+ * The node's chain keeps to it, so what the application draws and what a press lays over it
+ * have the outline the widget has.
+ */
+@Composable
+private fun Node.widgetSurface(theme: ResolvedTheme): NodeSurface? = when (widget) {
+    WidgetKind.Card -> NodeSurface(containerShape(theme.rules.container(ContainerRole.Card, theme).shape, theme))
+    WidgetKind.Surface -> NodeSurface(containerShape(theme.rules.container(ContainerRole.Surface, theme).shape, theme))
+    WidgetKind.Button -> {
+        val look = buttonLook(theme)
+        NodeSurface(containerShape(look.shape, theme), ink = look.content)
+    }
+    // A bare field is drawn by the box it is in, and a wheel by its rows.
+    WidgetKind.Dropdown -> openingRole(theme)?.takeIf { !flag(PropertyKind.Bare, default = false) }
+        ?.let { NodeSurface(containerShape(theme.rules.container(it, theme).shape, theme)) }
+    WidgetKind.NavigationItem -> {
+        val style = theme.rules.navigation(LocalWindowSizeClass.current, theme)
+        NodeSurface(containerShape(style.indicatorShape, theme), ink = style.content)
+    }
+    WidgetKind.Chip -> NodeSurface(containerShape(theme.rules.chip(theme).shape, theme), drawsPress = false)
+    WidgetKind.FloatingAction -> NodeSurface(
+        containerShape(theme.rules.floatingAction(LocalWindowSizeClass.current, theme).shape, theme),
+        drawsPress = false,
+    )
+    else -> null
 }
 
 /** Every slot's value, read so that a change of any of them is observed. */
@@ -468,9 +489,10 @@ fun RenderNode(
         .then(placing)
         .minTouchTarget(node, dispatcher)
     // A container that was given an `OnClick` is a button. One that was not is left
-    // exactly as it was: no focus stop, no semantics, no pointer handling.
+    // exactly as it was: no focus stop, no semantics, no pointer handling. A `Button` is
+    // heard in the same place as they are, where its surface is.
     // A node that also carries the `Clickable` modifier is already pressable there, once.
-    val clickHandler = if (node.widget in CLICKABLE_CONTAINERS &&
+    val clickHandler = if ((node.widget in CLICKABLE_CONTAINERS || node.widget == WidgetKind.Button) &&
         node.modifiers.none { it is dev.darkpyonix.composerust.protocol.Modifier.Clickable }
     ) {
         node.handler(PropertyKind.OnClick)
@@ -556,32 +578,35 @@ fun RenderNode(
     // handlers. That target is then the one a request focuses, so the node keeps a single
     // focus target that reports it is focused and whose keys pass the node's handlers.
     val menuKeyboard = LocalMenuKeyboard.current
-    val menuEntry = if (menuKeyboard != null && nodeId in menuKeyboard.entries) {
-        val highlight = if (menuKeyboard.isKeyboardFocused(nodeId)) {
-            val fill = theme.color(ColorRole.SurfaceVariant).copy(alpha = 0.65f)
-            val ring = theme.color(ColorRole.Primary).copy(alpha = 0.85f)
-            Modifier.drawWithContent {
-                val radius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                drawRoundRect(color = fill, cornerRadius = radius)
-                drawContent()
-                drawRoundRect(
-                    color = ring,
-                    cornerRadius = radius,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()),
-                )
-            }
-        } else {
-            Modifier
-        }
-        keyed.then(menuKeyboard.entry(nodeId)).then(highlight)
-    } else {
-        keyed
-    }
+    val isMenuEntry = menuKeyboard != null && nodeId in menuKeyboard.entries
+    val menuEntry = if (menuKeyboard != null && isMenuEntry) keyed.then(menuKeyboard.entry(nodeId)) else keyed
     // The input session goes between the requester and the focus target, so it follows
     // the focus of the one target the node has.
     val withTextInput = (if (focusRequester == null) menuEntry else menuEntry.focusRequester(focusRequester))
         .let { if (textInput != null) platformBoxTextInput(it, textInput) else it }
-    val requested = if (keyFocusTarget) withTextInput.focusable() else withTextInput
+    // Focus-gained and focus-lost for non-TextField nodes: `hasFocus` covers both the node
+    // itself and any focusable descendant inside it. An observer hears the focus targets
+    // after it, so it goes ahead of the one a pressable node has among its modifiers.
+    val focusGainedHandler = node.handler(PropertyKind.OnFocusGained)
+    val focusLostHandler = node.handler(PropertyKind.OnFocusLost)
+    var hasFocusWithin by remember(nodeId) { mutableStateOf(false) }
+    val withFocusEvents = if ((focusGainedHandler == null && focusLostHandler == null) ||
+        node.widget == WidgetKind.TextField
+    ) {
+        withTextInput
+    } else {
+        withTextInput.onFocusChanged { state ->
+            val nowFocused = state.hasFocus
+            if (!hasFocusWithin && nowFocused && focusGainedHandler != null) {
+                dispatcher.dispatch(HostEvent.FocusGained(nodeId, focusGainedHandler))
+            }
+            if (hasFocusWithin && !nowFocused && focusLostHandler != null) {
+                dispatcher.dispatch(HostEvent.FocusLost(nodeId, focusLostHandler))
+            }
+            hasFocusWithin = nowFocused
+        }
+    }
+    val requested = if (keyFocusTarget) withFocusEvents.focusable() else withFocusEvents
     // Only a node that was given a motion handler hears its size motion settle. The
     // listener is made once per handler, so the chain stays equal across compositions.
     val motionFinishedHandler = node.handler(PropertyKind.OnMotionFinished)
@@ -593,46 +618,42 @@ fun RenderNode(
             motionFinishedListener(nodeId, motionFinishedHandler, motionDensity, dispatcher)
         }
     }
-    // A node that can be pressed shrinks whole, so its press scale is kept here, outside
-    // the chain that draws it.
-    val shrinks = node.widget != WidgetKind.TextField && (
-        clickHandler != null || node.widget == WidgetKind.Button ||
+    // One press for the node, whether its chain hears it or its widget does.
+    val widgetSurface = node.widgetSurface(theme)
+    val pressable = node.widget != WidgetKind.TextField && (
+        clickHandler != null || widgetSurface?.drawsPress == true && node.widget !in CLICKABLE_CONTAINERS ||
             ownModifiers.any { it is dev.darkpyonix.composerust.protocol.Modifier.Clickable }
         )
-    val pressScale = if (shrinks) remember(nodeId) { PressScale() } else null
+    val press = if (pressable) remember(nodeId) { NodePress() } else null
     // Enabled and the colour are read only where the chain uses them, so a node that is
     // not pressed is not composed again when either changes.
-    val pressable = clickHandler != null || ownModifiers.any {
-        it is dev.darkpyonix.composerust.protocol.Modifier.Clickable ||
-            it is dev.darkpyonix.composerust.protocol.Modifier.HoverStyle ||
+    val readsPress = pressable || ownModifiers.any {
+        it is dev.darkpyonix.composerust.protocol.Modifier.HoverStyle ||
             it is dev.darkpyonix.composerust.protocol.Modifier.Border
     }
-    val containerEnabled = if (pressable) node.flag(PropertyKind.Enabled, default = true) else true
-    val pressColor = if (pressable) {
-        node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: theme.color(ColorRole.OnSurface)
-    } else {
-        theme.color(ColorRole.OnSurface)
-    }
-    val containerShape = if (clickHandler != null) node.pressedShape(theme) else null
+    val enabled = if (readsPress) node.flag(PropertyKind.Enabled, default = true) else true
+    val pressColor = (if (readsPress) node.paintProp(PropertyKind.Color)?.let { theme.color(it) } else null)
+        ?: widgetSurface?.ink ?: theme.color(ColorRole.OnSurface)
+    val keyboardEntry = isMenuEntry && menuKeyboard?.isKeyboardFocused(nodeId) == true
     val own = remember(
-        revision, theme, dispatcher, clickHandler, containerEnabled, containerShape, pressColor,
-        pointerEvents, motionFinished, madeHere, placement, animationLayers, pressScale,
+        revision, theme, dispatcher, clickHandler, enabled, widgetSurface, pressColor,
+        pointerEvents, motionFinished, madeHere, placement, animationLayers, press, keyboardEntry,
     ) {
         val built = (if (placement == 0) ownModifiers else ownModifiers.drop(placement)).toComposeModifier(
             nodeId,
             dispatcher,
             theme,
             animated = { table.animations.holder(nodeId) },
-            containerClickHandler = clickHandler,
-            containerEnabled = containerEnabled,
-            containerShape = containerShape,
+            clickHandler = clickHandler,
+            enabled = enabled,
+            widgetSurface = widgetSurface,
             pressColor = pressColor,
-            allowPress = node.widget != WidgetKind.TextField,
             allowPadding = node.widget != WidgetKind.TextField,
             pointerEvents = pointerEvents,
             motionFinished = motionFinished,
             roundWidthUp = roundWidthUp,
-            pressScale = pressScale,
+            press = press,
+            keyboardEntry = keyboardEntry,
             slots = ownSlots,
             firstSlot = placement,
         )
@@ -660,27 +681,6 @@ fun RenderNode(
             },
             platform = theme.platform,
         )
-    // Focus-gained and focus-lost for non-TextField nodes: `hasFocus` covers both the node
-    // itself and any focusable descendant inside it.
-    val focusGainedHandler = node.handler(PropertyKind.OnFocusGained)
-    val focusLostHandler = node.handler(PropertyKind.OnFocusLost)
-    var hasFocusWithin by remember(nodeId) { mutableStateOf(false) }
-    val withFocusEvents = if ((focusGainedHandler == null && focusLostHandler == null) ||
-        node.widget == WidgetKind.TextField
-    ) {
-        chain
-    } else {
-        chain.onFocusChanged { state ->
-            val nowFocused = state.hasFocus
-            if (!hasFocusWithin && nowFocused && focusGainedHandler != null) {
-                dispatcher.dispatch(HostEvent.FocusGained(nodeId, focusGainedHandler))
-            }
-            if (hasFocusWithin && !nowFocused && focusLostHandler != null) {
-                dispatcher.dispatch(HostEvent.FocusLost(nodeId, focusLostHandler))
-            }
-            hasFocusWithin = nowFocused
-        }
-    }
     // A container nothing else made a focus target becomes one here, so the requester above
     // has somewhere to send focus.
     val focusableModifier = if (focusRequester != null &&
@@ -689,9 +689,9 @@ fun RenderNode(
         node.widget in CLICKABLE_CONTAINERS &&
         node.modifiers.none { it is dev.darkpyonix.composerust.protocol.Modifier.Clickable }
     ) {
-        withFocusEvents.focusable()
+        chain.focusable()
     } else {
-        withFocusEvents
+        chain
     }
     val windowId = LocalWindowNodeId.current
     val subscribed = windowId != 0 && node.handler(PropertyKind.OnWindowDragOver) != null
@@ -798,7 +798,7 @@ fun RenderNode(
             // The controls are drawn through `Unselectable`, which leaves them out of a
             // selectable region around them: a label is pressed, not copied. Outside a region
             // it adds nothing.
-            WidgetKind.Button -> Unselectable { HostButton(node, modifier, table, dispatcher, theme, pressScale) }
+            WidgetKind.Button -> Unselectable { HostButton(node, modifier, table, dispatcher, theme, press) }
             WidgetKind.TextField -> Unselectable { HostTextField(node, modifier, dispatcher, table.assets) }
             WidgetKind.LazyColumn -> HostLazyColumn(node, modifier, table, dispatcher)
 
@@ -942,7 +942,7 @@ fun RenderNode(
             WidgetKind.DatePicker -> Unselectable { HostDatePicker(node, modifier, dispatcher, theme) }
             WidgetKind.TimePicker -> Unselectable { HostTimePicker(node, modifier, dispatcher, theme) }
             WidgetKind.Dropdown ->
-                Unselectable { HostDropdown(node, modifier, table, dispatcher, theme) }
+                Unselectable { HostDropdown(node, modifier, table, dispatcher, theme, press) }
 
             // One declaration, three presentations. Which one this is comes from the design
             // system, asked about the size class this window is in, so the Host that declared
@@ -951,7 +951,7 @@ fun RenderNode(
 
             // Normally drawn by the Navigation it belongs to, which knows whether it is the
             // selected one. On its own it is a destination nobody has chosen.
-            WidgetKind.NavigationItem -> Unselectable { HostNavigationItem(node, modifier, theme) }
+            WidgetKind.NavigationItem -> Unselectable { HostNavigationItem(node, modifier, theme, press) }
 
             // A temporary surface from an edge of the window. Which edge is this side's
             // decision, and so is everything about the drag that closes it.

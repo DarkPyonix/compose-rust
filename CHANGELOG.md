@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A press covers what is pressed, and nothing beside it
+
+The press, the hover and the keyboard mark of a menu entry could be larger, smaller or squarer than the background under them. Which it was depended on the order of the node's modifiers, and a `Card` with padding always had its press outside its fill. The toolkit now finds a node's surface and its shape in one place, and the background, border, shadow, press, hover, focus ring and overlay all use it. This holds for containers, `Card`, `Surface`, `Button`, `Dropdown`, `Chip`, `FloatingAction` and `NavigationItem`. Material 3 destinations show their press on the pill that marks the chosen one.
+
+Some things look or act differently for it. A background, border or shadow given to a `Card`, a `Surface`, a `Button`, a `Dropdown`, a `Chip` or a `FloatingAction` without a shape takes the design system's corner, where it was square. Padding outside the drawn surface no longer takes a click. A pressable node that declares a role is announced with that role, where a container was always a button, and `on_focus_gained` and `on_focus_lost` of a pressable container hear the container's own focus.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).

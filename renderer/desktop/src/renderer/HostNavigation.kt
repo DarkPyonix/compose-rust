@@ -1,6 +1,9 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.ui.NodePress
+import dev.darkpyonix.composerust.ui.pressDrawn
 import dev.darkpyonix.composerust.ui.pressSurface
+import dev.darkpyonix.composerust.ui.pressTarget
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -789,6 +792,8 @@ internal fun Destination(
     presentation: NavigationPresentation,
     theme: ResolvedTheme,
     modifier: Modifier,
+    /** The press [modifier] draws, when that is a node's own chain. */
+    drawnPress: NodePress? = null,
     onSelect: () -> Unit,
 ) {
     RenderNodeObserver.onCompose?.let { observer -> SideEffect { observer(node.id) } }
@@ -811,6 +816,11 @@ internal fun Destination(
         (presentation != NavigationPresentation.Rail || style.labelInRail)
     val pill = selected && style.indicatorKind == NavigationIndicator.Pill
     val bar = selected && style.indicatorKind == NavigationIndicator.LeadingEdgeBar
+    // Where the design system marks less than the whole destination, the mark's place is the
+    // surface a press shows on, chosen or not, and the whole destination still hears it.
+    val pressOnMark = drawnPress == null && style.indicatorKind == NavigationIndicator.Pill &&
+        style.indicatorExtent != NavigationExtent.Destination
+    val press = drawnPress ?: remember(node.id) { NodePress() }
 
     Box(
         modifier
@@ -818,17 +828,24 @@ internal fun Destination(
             // `selectable` rather than `clickable`: one of a set is chosen, and saying so
             // is what puts "selected" in the accessibility tree instead of leaving a
             // screen reader to announce every destination identically.
-            .pressSurface(theme, style.indicatorShape, enabled = enabled, role = Role.Tab, selected = selected, ink = tint, onClick = onSelect)
+            .let {
+                if (drawnPress != null || pressOnMark) {
+                    it.pressTarget(press, enabled, Role.Tab, selected, onSelect)
+                } else {
+                    it.pressSurface(theme, style.indicatorShape, enabled = enabled, role = Role.Tab, selected = selected, ink = tint, onClick = onSelect)
+                }
+            }
             .alpha(if (enabled) 1f else DISABLED_ALPHA),
         contentAlignment = Alignment.Center,
     ) {
         // The mark is drawn behind the content rather than around it, so selecting a
         // destination never changes how much room it takes and the strip does not shift.
-        if (pill) {
+        if (pill || pressOnMark) {
             Box(
                 indicatorSize(presentation, style.indicatorExtent)
+                    .let { if (pressOnMark) it.pressDrawn(press, enabled, theme, style.indicatorShape, tint) else it }
                     .clip(style.indicatorShape)
-                    .background(style.indicator),
+                    .background(if (pill) style.indicator else Color.Transparent),
             )
         }
         if (bar) {
@@ -1049,6 +1066,7 @@ internal fun HostNavigationItem(
     node: Node,
     modifier: Modifier,
     theme: ResolvedTheme,
+    press: NodePress?,
 ) {
     val style = theme.rules.navigation(LocalWindowSizeClass.current, theme)
     Destination(
@@ -1058,6 +1076,7 @@ internal fun HostNavigationItem(
         presentation = NavigationPresentation.Drawer,
         theme = theme,
         modifier = modifier,
+        drawnPress = press,
         onSelect = {},
     )
 }

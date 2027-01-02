@@ -17,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -33,6 +32,7 @@ import dev.darkpyonix.composerust.protocol.SpaceRole
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.runtime.LocalWindowSizeClass
 import dev.darkpyonix.composerust.ui.node.Node
+import dev.darkpyonix.composerust.ui.groupAlpha
 import dev.darkpyonix.composerust.ui.role
 import dev.darkpyonix.composerust.ui.textStyle
 
@@ -64,11 +64,15 @@ internal fun HostFloatingAction(
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
 
+    // The fade goes round the node's own modifiers, so a background the Host gave the action
+    // fades with the action's.
+    val faded = Modifier.groupAlpha { if (pressed) style.pressedAlpha else 1f }.then(modifier)
+
     val operable = if (handlerId == null) {
-        modifier
+        faded
     } else {
         // Indication is null because the press feedback is the design system's.
-        modifier.clickable(
+        faded.clickable(
             interactionSource = interactions,
             indication = null,
             role = Role.Button,
@@ -85,7 +89,6 @@ internal fun HostFloatingAction(
 
     val framed = theme.rules
         .elevation(named, style.elevation, style.shape, theme)
-        .alpha(if (pressed) style.pressedAlpha else 1f)
         .floatingActionFrame(style)
 
     if (icon != null && glyphOnly) {
