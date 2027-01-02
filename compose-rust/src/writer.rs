@@ -1547,6 +1547,7 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "backrequested" | "onbackrequested" => Some(PropertyKind::OnBackRequested),
         "mediastatechanged" | "onmediastatechanged" => Some(PropertyKind::OnMediaStateChanged),
         "mediaerror" | "onmediaerror" => Some(PropertyKind::OnMediaError),
+        "imageerror" | "onimageerror" => Some(PropertyKind::OnImageError),
         "webnavigationstarting" | "onwebnavigationstarting" => {
             Some(PropertyKind::OnWebNavigationStarting)
         }

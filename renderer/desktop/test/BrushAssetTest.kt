@@ -10,17 +10,21 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.darkpyonix.composerust.design.HostPlatform
 import dev.darkpyonix.composerust.design.resolveTheme
+import dev.darkpyonix.composerust.foundation.pictureSize
 import dev.darkpyonix.composerust.protocol.ColorRole
 import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
+import dev.darkpyonix.composerust.ui.node.ImageBrush
 import dev.darkpyonix.composerust.ui.node.decodeBrushAsset
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -113,6 +117,29 @@ class BrushAssetTest {
         assertNull(decodeBrushAsset(truncated) { null })
         // A gradient with no stops is not a fill.
         assertNull(decodeBrushAsset(linear()) { null })
+    }
+
+    /** A platform may keep fewer pixels than the file has, and one copy is still as large as the picture. */
+    @Test
+    fun fr16_a_picture_kept_smaller_tiles_at_its_own_size() {
+        // Two pixels across, blue and white, for a picture of forty.
+        val bitmap = ImageBitmap(2, 1)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(2f, 1f)) {
+            drawRect(Color(BLUE), size = Size(1f, 1f))
+            drawRect(Color(WHITE), topLeft = Offset(1f, 0f), size = Size(1f, 1f))
+        }
+        val drawn = painted(ImageBrush(bitmap, TileMode.Repeated, IntSize(40, 20)))
+        for ((x, want) in listOf(10 to BLUE, 30 to WHITE, 50 to BLUE, 70 to WHITE)) {
+            assertEquals(Color(want), drawn[x, 50], "at $x")
+        }
+    }
+
+    /** The layout goes by the file's pixels, not by how many of them are kept. */
+    @Test
+    fun fr16_a_picture_kept_smaller_is_laid_out_at_its_own_size() {
+        val bitmap = ImageBitmap(4, 2)
+        assertEquals(Size(4f, 2f), pictureSize(Asset.Raster(bitmap)))
+        assertEquals(Size(8000f, 4000f), pictureSize(Asset.Raster(bitmap, size = IntSize(8000, 4000))))
     }
 
     @Test

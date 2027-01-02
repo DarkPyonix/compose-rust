@@ -287,14 +287,14 @@ fn fr41_start_animation_round_trips() {
     );
     let events = include_bytes!("vectors/events.bin");
     assert!(matches!(
-        decode_event(&events[507..547]).unwrap().payload,
+        decode_event(&events[515..555]).unwrap().payload,
         EventPayload::AnimationEvent {
             kind: AnimationEventKind::End,
             ..
         }
     ));
     assert_eq!(
-        decode_event(&events[547..567]).unwrap().payload,
+        decode_event(&events[555..575]).unwrap().payload,
         EventPayload::ReducedMotionChanged(ReducedMotion::On)
     );
 }

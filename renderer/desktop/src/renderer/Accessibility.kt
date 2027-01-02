@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import dev.darkpyonix.composerust.design.HostPlatform
 import dev.darkpyonix.composerust.design.detectHostPlatform
+import dev.darkpyonix.composerust.foundation.itemCount
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.PropertyKind
@@ -309,7 +310,8 @@ internal fun Modifier.accessibility(
     // the node's own enabled property that the ordinary click path honours.
     val pressable = isDisabled != true && node.flag(PropertyKind.Enabled, default = true)
     val handler = clickHandlerId.takeIf { pressable && state and CLICK_ACTION_BIT != 0 }
-    val rows = node.children.size
+    // A lazy list's children are the window it shows, and that changes as it scrolls.
+    val rows = node.itemCount()
     return semantics {
         if (name != null) contentDescription = name
         if (role != null) this.role = role

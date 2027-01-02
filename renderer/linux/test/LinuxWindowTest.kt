@@ -3,6 +3,10 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import dev.darkpyonix.composerust.ui.SceneFrames
 import dev.darkpyonix.composerust.runtime.LocalWindowActions
 import dev.darkpyonix.composerust.runtime.LocalWindowDrag
@@ -33,6 +37,7 @@ import platform.posix.unsetenv
 import x11.XFree
 import x11.XGetWindowProperty
 import x11.XInternAtom
+import x11.XSync
 import x11.glXGetCurrentDisplay
 import x11.glXGetCurrentDrawable
 
@@ -172,12 +177,8 @@ class LinuxWindowTest {
         if (getenv("DISPLAY")?.toKString().isNullOrEmpty()) return
         val window = assertNotNull(LinuxWindow.open(title = "icon", width = 320, height = 240))
         try {
-            val rgba = byteArrayOf(
-                0xFF.toByte(), 0x00, 0x00, 0xFF.toByte(),
-                0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(),
-            )
-            val data = assertNotNull(netWmIconData(rgba, width = 2, height = 1))
-            assertTrue(applyNetWmIcon(window.x11, data), "setting _NET_WM_ICON failed")
+            assertTrue(window.setIcon(picture(2, 1)), "setting the icon failed")
+            assertTrue(window.x11.makeCurrent())
             val display = assertNotNull(glXGetCurrentDisplay())
             val drawable = glXGetCurrentDrawable()
             val atom = XInternAtom(display, "_NET_WM_ICON", 0)
@@ -223,4 +224,28 @@ class LinuxWindowTest {
             window.close()
         }
     }
+
+    /** A picture of 2048 pixels a side is longer than an X request may be, and Xlib ends the process for one that is refused. */
+    @Test
+    fun fr19_3_a_linux_window_takes_an_icon_longer_than_a_request() {
+        if (getenv("DISPLAY")?.toKString().isNullOrEmpty()) return
+        val window = assertNotNull(LinuxWindow.open(title = "large icon", width = 320, height = 240))
+        try {
+            assertTrue(window.setIcon(picture(2048, 2048)))
+            assertTrue(window.x11.makeCurrent())
+            // Waits until the server has answered, so a refusal is heard here and not later.
+            XSync(assertNotNull(glXGetCurrentDisplay()), 0)
+            assertTrue(window.setIcon(picture(2, 1)), "and it takes another one after it")
+        } finally {
+            window.close()
+        }
+    }
+}
+
+/** A picture whose left half is red and whose right half is blue. */
+private fun picture(width: Int, height: Int): ImageBitmap = ImageBitmap(width, height).also { picture ->
+    val canvas = Canvas(picture)
+    val half = width / 2f
+    canvas.drawRect(0f, 0f, half, height.toFloat(), Paint().apply { color = Color.Red })
+    canvas.drawRect(half, 0f, width.toFloat(), height.toFloat(), Paint().apply { color = Color.Blue })
 }
