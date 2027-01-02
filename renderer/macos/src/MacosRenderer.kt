@@ -10,7 +10,9 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import java.lang.System
 import dev.darkpyonix.composerust.runtime.WindowContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.FollowWindowTitle
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.runtime.WindowCaption
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -221,6 +223,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             LaunchedEffect(Unit) {
                 snapshotFlow { host.table.theme }.collect { appearanceFollower.follow(it) }
             }
+            FollowWindowTitle(host::windowTitle) { window.window.setTitle(it) }
             // The asset arrives a little after the first batch names it, so it is looked for
             // until it is there.
             if (iconAsset != 0) {
@@ -369,7 +372,7 @@ internal fun singleMacosWindow(host: ComposeRustHost): MacosWindow {
         titleBar = asked?.titleBar ?: TitleBar.Normal,
     )
     return MacosWindow(
-        name = asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        name = host.windowTitle(),
         width = if (asked != null && asked.width > 0) asked.width else 520,
         height = if (asked != null && asked.height > 0) asked.height else 360,
         minimumSize = contentMinimum(asked?.minWidth ?: 0, asked?.minHeight ?: 0),

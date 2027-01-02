@@ -2,6 +2,7 @@ package dev.darkpyonix.composerust.test
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** How the frame budget of native views is judged, on times written down here. */
@@ -55,6 +56,25 @@ class NativeViewFrameBudgetTest {
         assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(listOf(FramePair(1.4, Double.POSITIVE_INFINITY), FramePair(1.4, 1.4))).budget)
         assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(listOf(FramePair(0.0, 0.0), FramePair(1.4, 1.4))).budget)
         assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(listOf(FramePair(-1.0, 1.4), FramePair(1.4, 1.4))).budget)
+    }
+
+    /**
+     * Where the times are not judged, a cost over the budget passes and both times are said.
+     * Too few pairs fail there as anywhere: nothing was measured.
+     */
+    @Test
+    fun fr81_frame_budget_is_printed_and_not_judged_on_a_shared_runner() {
+        val over = List(12) { FramePair(1.5, 4.0) }
+        assertEquals(FrameBudget.OVER, judgeFrameBudget(over).budget)
+        recordFrameBudget("a shared runner", "wall time", over, judged = false)
+        assertFailsWith<IllegalStateException> { recordFrameBudget("a developer's machine", "wall time", over, judged = true) }
+        assertEquals(
+            "fr81 frame budget not judged on CI: without views 1.5 ms, with four 4.0 ms",
+            judgeFrameBudget(over).outcome(judged = false),
+        )
+        assertFailsWith<IllegalStateException> {
+            recordFrameBudget("a shared runner", "wall time", listOf(FramePair(1.5, 4.0)), judged = false)
+        }
     }
 }
 

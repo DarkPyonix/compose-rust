@@ -10,9 +10,33 @@
 
 The renderer now builds with the Compose fork's `1.13.0-rc01-ext.3` release (`3bf0a85`). The Compose sources and the windows are the ones of the pin before it; the fork's design system libraries are new, and the renderer does not use them yet. The version is published to local Maven repositories only, so a build of the renderer publishes it there first, as before.
 
+### A macOS window shows its bar's title, and is listed by it
+
+A macOS window left the title of its `TopAppBar` to the system's title bar, which draws none, so the title appeared nowhere. The bar draws it now, as on every other platform. A window the application gave no title is called by the title of the bar its content opens with, in Mission Control, the window menu and the taskbar, and follows it when it changes (#1412).
+
+### An item without a key no longer shares one with a keyed item
+
+An item of a lazy list that was given no key took its number in the list as one. A keyed item could have the same, and the list ended in an exception when both were in view. Rows keyed by a number with one item after them were enough (#1422).
+
+### Text typed far from the caret goes in at the caret
+
+With the code editor scrolled some forty lines or more away from the caret, text that came without a key event, as a phone's keyboard sends it, went in at the first line the editor held in memory. It goes in at the caret now, over what was selected, and the view comes back to it (#1417).
+
+### A popover that holds another popover's menu is not a menu
+
+Its first button took the focus as it opened, and the arrow keys moved between the nested popover's nodes. Only a menu declared in the popover's own content makes it one now.
+
+### The code editor follows text that comes without a key
+
+Text from a soft keyboard or an input method could move the caret below the visible lines and leave the view behind. The view now follows it, as it follows a key (#1414).
+
 ### A turned, scaled or rounded node hears where it is drawn
 
 A node with a transform took its hover fade, its larger touch area, its focus and its place for assistive technology from the box it was laid out in, not the one it is drawn in. The corner a rounded node cuts away no longer hears the pointer, and a node larger than its parent hears over all of itself (#1406).
+
+### A tooltip stands beside what it explains
+
+The label of a `Tooltip` was drawn inside its child. Over a small button it took the pointer, which ended the hover, and it flickered. It opens below the child now, or above when there is no room below (#1424).
 
 ### A node moved by an offset is pressed and hovered where it is drawn
 

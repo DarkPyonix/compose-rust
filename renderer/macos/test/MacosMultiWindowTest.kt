@@ -79,6 +79,7 @@ import platform.AppKit.NSTerminateNow
 import platform.AppKit.NSWindow
 import platform.AppKit.NSWindowStyleMaskClosable
 import platform.AppKit.NSWindowStyleMaskTitled
+import platform.AppKit.NSWindowTitleHidden
 import platform.CoreGraphics.CGWindowListCopyWindowInfo
 import platform.CoreGraphics.kCGNullWindowID
 import platform.CoreGraphics.kCGWindowListOptionOnScreenOnly
@@ -478,6 +479,31 @@ class MacosMultiWindowTest {
         } finally {
             window.close()
             spin()
+        }
+    }
+
+    /**
+     * The system draws no title in the window, and still has it: Mission Control and the
+     * window menu list a window by its `NSWindow` title.
+     */
+    @Test
+    fun fr30_2_the_bars_title_is_the_title_of_the_nswindow() {
+        NSApplication.sharedApplication()
+        val h = Harness(
+            listOf(setWindow()) + windowNode(1) + listOf(
+                Mutation.Create(10, WidgetKind.TopAppBar),
+                Mutation.SetProp(10, PropertyKind.Text, PropertyValue.Text("Notes")),
+                Mutation.Insert(1, 10, APPEND),
+            ),
+        )
+        try {
+            val window = h.backend.windows.single().native()
+            assertEquals("Notes", window.title)
+            assertEquals(NSWindowTitleHidden, window.titleVisibility, "the bar draws it, not the system")
+            h.batch(Mutation.SetProp(10, PropertyKind.Text, PropertyValue.Text("Notes, edited")))
+            assertEquals("Notes, edited", window.title)
+        } finally {
+            h.close()
         }
     }
 

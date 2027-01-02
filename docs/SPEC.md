@@ -1111,7 +1111,7 @@ FR-13.8이 코어 속성 태그를 26까지 썼고, FR-11 확장 예제가 27을
 **새 이벤트 태그는 만들지 않습니다.** 해제와 탭 선택은 값을 싣지 않는 알림이므로 기존 `Clicked`(이벤트 태그 1)를 각자의 핸들러 id로 보냅니다. 어떤 탭이 선택됐는지는 노드 id가 말해 줍니다.
 
 - **D5**: Dialog의 열림, Menu의 펼침, Tabs의 선택, 스크롤 위치는 전부 Renderer의 상태입니다. Host 속성은 초기값과 바깥에서 들어온 변경을 주고, Renderer는 바뀐 사실만 이벤트로 알립니다. 여는 애니메이션이나 탭 전환이 프레임마다 Rust를 왕복하지 않습니다.
-- **자식 규약**: `Menu`는 자식 0이 앵커이고 나머지가 팝업 항목입니다. `Tooltip`은 자식이 앵커이고 설명은 `text` 속성입니다. `Tabs`의 자식이 곧 탭이며, 탭 `i`를 고르면 자식 `i`의 `OnClick` 핸들러로 `Clicked`를 보냅니다. `Dialog`, `Card`, `Surface`, `TopAppBar`의 자식은 그대로 내용입니다.
+- **자식 규약**: `Menu`는 자식 0이 앵커이고 나머지가 팝업 항목입니다. `Tooltip`은 자식이 앵커이고 설명은 `text` 속성입니다. 설명은 앵커의 경계 바깥에, `Popover`와 같은 자리 계산(FR-77)으로 아래에 놓고, 자리가 없으면 위에 놓습니다. 앵커를 가리면 포인터를 가져가 호버가 끝나고 깜박이기 때문입니다 [leader 승인] (darkpyonix leader, 2026-12-28, #1424). `Tabs`의 자식이 곧 탭이며, 탭 `i`를 고르면 자식 `i`의 `OnClick` 핸들러로 `Clicked`를 보냅니다. `Dialog`, `Card`, `Surface`, `TopAppBar`의 자식은 그대로 내용입니다.
 - **역할만 내보냅니다**(FR-14.1): 카드의 배경과 모서리, 대화상자의 스크림과 위치, 메뉴 팝업의 그림자, 탭 인디케이터의 모양, 툴팁의 지연 시간은 전부 디자인 시스템의 규칙입니다. Host가 지정할 속성을 두지 않습니다. Renderer 쪽 확장은 `ComponentRules`에 `container(ContainerRole)`와 `tabs()` 둘을 더하는 것으로 끝나고, 네 번째 디자인 시스템은 여전히 구현 하나입니다.
 - **고도**: `Surface`와 `Card`는 `Modifier::Elevation`(FR-13.5)을 그대로 받습니다. 값이 없으면 디자인 시스템이 정한 기본 고도를 씁니다.
 - **`LazyRow`**: FR-8의 `item_count`, `item_key`, `on_range_requested`를 그대로 씁니다. 가로 축이라는 것 말고 다른 점이 없어야 하고, 선읽기 버퍼도 같은 이유로 Renderer가 소유합니다.
@@ -1698,7 +1698,7 @@ DrawList::builder()
 
 **macOS에서 신호등 버튼을 직접 그리지 않습니다.** 위치, 모양, 호버 동작, 전체화면 전환, 접근성 레이블이 전부 시스템 소유입니다. 흉내 내면 반드시 어긋나고, 그건 네이티브를 표방하는 프로젝트에서 가장 눈에 띄는 실패입니다. AWT가 제공하는 클라이언트 속성(`apple.awt.fullWindowContent`, `apple.awt.transparentTitleBar`, `apple.awt.windowTitleVisible`)으로 충분하며 JNI가 필요 없습니다.
 
-**macOS 창의 제목은 시스템이 보여 줍니다** ([leader, provisional] (darkpyonix leader, 2026-11-16)). 시스템 캡션이 있는 macOS 창은 창 제목을 시스템을 통해 보여 줍니다(`windowTitleVisible`이 참). `FullSize` 창은 시스템 제목을 보여 주지 않으며, 제목이 필요하면 애플리케이션이 직접 그립니다. 30.2의 `SystemCaption`은 이 값에 기댑니다.
+**macOS 창의 제목은 막대가 그립니다** ([leader 승인] (darkpyonix leader, 2026-12-28, #1412)). macOS의 기본 창과 `FullSize` 창은 시스템 제목을 그리지 않고, `TopAppBar`의 제목은 막대가 그립니다. `Chrome::System` 창만 시스템이 제목을 그립니다. 그리지 않는 창도 제목은 가집니다. Mission Control과 창 목록이 그 제목을 보여 주기 때문입니다(30.2).
 
 #### 19.2 콘텐츠 안전 영역
 
@@ -2779,9 +2779,9 @@ FR-20은 창의 크기를 답합니다. 이것은 특정 노드의 크기를 답
 
 ### FR-30 플랫폼 고유 동작 표면과 제목 배치 (`Agreed`, 진행 중, 이슈 #57, #79)
 
-> **현황.** 30.1 동작 키(속성 태그 75, #57)와 30.2 제목 배치(`CaptionTitlePlacement::Bar` / `SystemCaption` 및 `onCaptionTitle`, #79)를 구현했으며 `BarTitleTest`(`fr30_2_platform_caption_title_placement_follows_platform`, `fr30_2_macos_omits_bar_title_and_windows_draws_it_for_cupertino_and_fluent`, `fr30_2_windows_and_linux_draw_bar_title_for_apple_design_systems`, `fr30_2_cupertino_draws_bar_title_when_caption_height_is_zero`, `fr30_2_opening_bar_title_propagates_to_caption_title_callback`)로 검증합니다. CI 녹색 실행 ID 확인 후 `Done`으로 전환합니다.
+> **현황.** 30.1 동작 키(속성 태그 75, #57)와 30.2 막대 제목(#79, #1412)을 구현했으며 30.2는 `BarTitleTest`, `MultiWindowTest`, `GraalVmSingleWindowTest`, `MacosMultiWindowTest`의 `fr30_2_*`로 검증합니다. CI 녹색 실행 ID 확인 후 `Done`으로 전환합니다.
 >
-> **1.0 작업(소유자, 2026-11-21).** 30.2(제목을 플랫폼 캡션에)는 1.0에 들어갑니다. `titlePlacement`와 `SystemCaption`이 아직 코드에 없습니다(이슈 #79).
+> **1.0 작업(소유자, 2026-11-21).** 30.2는 1.0에 들어갑니다(이슈 #79).
 
 적응형 애플리케이션은 디자인 시스템의 이름을 묻지 않고 자기가 놓는 것이 무엇인지 말합니다.
 렌더러의 `ComponentRules`가 그 뜻을 현재 디자인 시스템의 모양과 배치로 바꿉니다.
@@ -2818,33 +2818,31 @@ FR-14의 계층을 거꾸로 세우게 됩니다.
 
 #### 30.2 창 제목과 막대 제목
 
-창 캡션을 플랫폼이 이미 그리는 디자인 언어에서는 같은 제목을 `TopAppBar`가 다시 그리지
-않습니다. 제목의 문자열은 애플리케이션이 계속 한 번 선언하지만, 그 문자열을 막대에 놓을지
-시스템 캡션에 맡길지는 `CaptionStyle`의 `titlePlacement`가 답합니다. 값은 `Bar`와
-`SystemCaption`입니다.
+`TopAppBar`의 제목은 어느 플랫폼, 어느 디자인 시스템에서든 막대가 그립니다 ([leader 승인] (darkpyonix leader, 2026-12-28, #1412)).
+macOS도 같습니다. 신호등 버튼이 놓인 줄이 곧 막대이고, 그 줄에 시스템 제목은 그려지지 않으므로(19.1)
+막대가 제목을 그리지 않으면 창 어디에도 제목이 없습니다.
 
-[leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md) 그 답은 디자인 시스템이 아니라
-플랫폼이 정합니다. 제목을 시스템 캡션에 맡길 수 있는 것은 운영체제가 캡션을 그리는 창뿐이고,
-19.1에서 그런 데스크톱 창은 macOS의 창입니다. Windows에서는, 그리고 Linux에서 Renderer가
-캡션을 그리는 창에서는 제목을 받아 줄 시스템 캡션이 없습니다. 창 관리자가 타이틀바를 그리는 Linux
-창(Kotlin/Native Renderer)은 캡션 높이가 0이라 아래 셋째 항목을 따릅니다. 디자인 시스템을 키로 삼으면 Windows의 Cupertino 창은
-막대에도 캡션에도 제목이 없는 창이 됩니다.
+창 버튼은 다릅니다. 창 버튼의 모양과 자리는 디자인 시스템이 아니라 플랫폼이 정합니다
+([leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md), 19.5).
 
-- macOS에서 캡션 높이가 있는 창은 어느 디자인 시스템이든 `SystemCaption`을 답하고 막대 안에는
-  제목을 그리지 않습니다.
-- Windows와 Linux의 창은 어느 디자인 시스템이든 `Bar`를 답하고, 기존 `titleAlignment`에 따라
-  앞쪽 또는 가운데에 제목을 놓습니다. Apple 디자인 시스템(Cupertino, Liquid Glass)을 고른 창도
-  제목을 막대에 둡니다.
-- 캡션이 없는 화면(캡션 높이가 0인 창, 모바일 화면)에서는 막대가 제목을 그립니다.
-- 자식 콘텐츠와 막대의 캡션 띠 점유는 바뀌지 않습니다. 달라지는 것은 제목 한 줄의 배치뿐입니다.
+- 막대는 `titleAlignment`에 따라 앞쪽 또는 가운데에 제목을 놓습니다. 막대의 다른 자식의 자리는
+  바뀌지 않습니다. `Weight`를 받은 여백은 가운데 제목의 막대에서도 뒤의 동작을 끝으로 밉니다.
+- `Chrome::System` 창에서는 시스템이 창 제목을 자기 타이틀바에 그리고, 막대는 그 아래에서 자기 제목을
+  그립니다.
+- **제목은 창에도 갑니다.** 창 제목은 애플리케이션이 선언한 창의 `title`입니다. 선언하지 않았으면
+  창의 내용을 여는 `TopAppBar`의 제목이 창 제목이 되고, 그 제목이 바뀌면 따라 바뀝니다. 그래서
+  시스템 제목을 그리지 않는 창도 Mission Control과 창 목록에 이름이 나옵니다. 창이 여럿이면 창마다 자기
+  내용의 막대를 봅니다.
 
 수용 기준:
 
-1. 캡션 높이가 같은 `TopAppBar(title)`를 macOS와 Windows에서 그리면 macOS 막대에는 제목 노드가
-   없고 Windows 막대에는 하나 있습니다. Cupertino와 Fluent 2 어느 쪽을 골라도 같습니다.
-2. Windows와 Linux에서 Cupertino와 Liquid Glass를 고른 창의 막대에 제목 노드가 하나 있습니다.
-3. 캡션 높이가 0인 Cupertino 화면에서는 제목이 막대에 나타납니다.
+1. 캡션 높이가 있는 `TopAppBar(title)`를 macOS, Windows, Linux에서 그리면 막대에 제목이 하나 있습니다.
+   Cupertino, Liquid Glass, Fluent 2 어느 쪽을 골라도 같습니다.
+2. macOS의 기본 창과 `FullSize` 창은 시스템 제목을 감추고, `Chrome::System` 창은 감추지 않습니다.
+3. 캡션 높이가 0인 Cupertino 화면에서도 제목이 막대에 나타납니다.
 4. GNOME과 Material 3의 기존 가운데 및 앞쪽 제목 정렬 측정이 그대로 통과합니다.
+5. 제목을 선언하지 않은 창의 제목이 그 창의 막대 제목이고, 막대 제목이 바뀌면 따라 바뀝니다.
+   제목을 선언한 창은 선언한 제목을 지킵니다. macOS에서는 실제 `NSWindow`의 `title`이 그 값입니다.
 
 #### 30.3 막대에 다 들어가지 않는 동작 (`Done`, 이슈 #639) 소유자의 위임을 받은 리더의 결정입니다.
 
@@ -3167,7 +3165,7 @@ Notification::new("세션이 끝났습니다")
 3. 같은 `key`로 두 번 보내면 알림 센터에 하나만 남고 두 번째 내용이 보입니다. `WithdrawNotification`을 보내면 사라집니다. [**논리 증명, 손 확인 대기**: `fr36_the_same_key_replaces_and_a_withdrawal_takes_it_away`, `fr36_linux_the_same_key_replaces_the_notification_it_posted`, `fr36_linux_withdrawing_closes_the_notification`. darkpyonix#141]
 4. 권한이 `NotDetermined`일 때 첫 `PostNotification`이 플랫폼의 권한 요청을 띄우고, 허락하면 그 알림이 나타나며 `NotificationPermissionChanged(Granted)`가 한 번 옵니다. 거절하면 알림이 나타나지 않고 `Denied`가 한 번 오며, 그 뒤의 `PostNotification`은 권한을 다시 묻지 않습니다. [**논리 증명, 손 확인 대기**: `fr36_the_first_post_asks_for_permission_and_a_yes_shows_it`, `fr36_a_no_drops_the_notification_reports_denied_once_and_is_never_asked_again`, `fr36_permission_is_reported_once_and_then_only_when_it_changes`, `fr36_the_application_can_ask_first_and_only_one_prompt_is_up_at_a_time`. darkpyonix#141]
 5. 창이 활성인 동안 `WhenInactive` 알림은 나타나지 않고 `Always` 알림은 나타납니다. [**논리 증명, 손 확인 대기**: `fr36_when_inactive_is_dropped_while_the_window_is_active_and_always_is_shown`. darkpyonix#141]
-6. 워커 스레드에서 `NotificationSender`로 보낸 알림이, 창이 최소화된 상태에서 1초 안에 나타납니다. 그동안 사용자 코드가 경계 함수를 부르지 않습니다. [**시험 없음**: 워커에서 `NotificationSender`로 보내는 경로를 다루는 시험이 없습니다. 최소화된 창에서 1초 안에 나타나는지는 darkpyonix#141]
+6. 워커 스레드에서 `NotificationSender`로 보낸 알림이, 창이 최소화된 상태에서 1초 안에 나타납니다. 그동안 사용자 코드가 경계 함수를 부르지 않습니다. [**논리 증명, 손 확인 대기**: 워커에서 보낸 알림이 프레임을 한 번 요청하고 다음 배치에 실리는 것은 `fr36_a_worker_notification_sender_queues_requests_a_frame_and_rides_the_next_batch`. 최소화된 창에서 1초 안에 나타나는지는 darkpyonix#141. [leader 승인] (darkpyonix leader, 2026-12-28, #29)]
 7. 번들 식별자가 없는 실행(JVM 개발 셸)에서 권한 상태가 `Unsupported`이고, `PostNotification`이 프로세스를 죽이지 않으며 `ProtocolError`를 내지 않습니다. [**증명됨**: `fr36_a_run_that_cannot_show_notifications_says_so_and_carries_on`, `fr36_linux_a_session_with_a_daemon_is_granted_and_one_without_is_unsupported`]
 8. iOS와 Android에서 프로세스가 없을 때 알림을 눌러 앱이 시작되면, `NotificationActivated`가 `compose_rust_host_init` 다음의 첫 이벤트로 옵니다. 수동 확인입니다. [**논리 증명, 손 확인 대기**: `fr36_a_press_that_started_the_application_is_the_first_event_after_init`, `fr36_the_generated_activity_hands_notification_presses_to_the_renderer`. iOS와 Android 기기에서는 darkpyonix#141]
 9. 데스크톱 앱을 끝내면 그 앱이 띄운 알림이 알림 센터에서 사라집니다. [**논리 증명, 손 확인 대기**: `fr36_ending_the_process_takes_back_what_a_desktop_showed`, `fr36_linux_ending_the_process_closes_what_it_showed`. darkpyonix#141]
@@ -6401,8 +6399,9 @@ ScrollColumn(
 13. 없는 노드는 `UNKNOWN_NODE`, `Box`에 온 명령은 `NOT_NATIVE_VIEW`, 이미 붙은 핸들은 `NATIVE_VIEW_REJECTED`, 슬롯이 없는 창의 `AttachNativeView`는 `NATIVE_VIEW_UNSUPPORTED`로 보고되고, 같은 배치의 나머지 레코드는 적용되며 프로세스는 계속 돕니다(시험 이름 fr81_native_view_errors_are_protocol_errors). [**증명됨**: `fr81_native_view_errors_are_protocol_errors`, macOS Kotlin/Native, #698]
 14. 손으로 하는 확인(§6과 같이 자동화할 수 없음): 붙인 `NSTextField`에 한국어 IME로 조합하면 조합과 후보 창이 그 필드에 나타나고 Compose의 필드에는 아무것도 들어가지 않습니다. 포커스를 장면에 돌리면 Compose 필드의 IME가 그대로 동작합니다. [**손 확인 대기**: 소유자 확인 항목(darkpyonix#141)]
 15. 성능: `NativeView` 넷을 둔 창에서 스크롤하는 동안의 프레임 시간이 그것이 없는 같은 창보다 NFR-9의 예산(10%) 안에서 늘고, 측정값을 이 항목 옆에 적습니다(시험 이름 fr81_native_views_stay_inside_the_frame_budget). [**증명됨**: `fr81_native_views_stay_inside_the_frame_budget`, macOS Kotlin/Native, #698]
-    - 측정값(2026-11-16, macOS arm64, 창 핀 a187dd1e, 디버그 빌드, 다섯 번 실행): 뷰가 없을 때 프레임 시간 1.34~1.43ms, 뷰 넷일 때 1.47~1.51ms입니다. 뷰 넷의 비용은 프레임당 0.08~0.14ms이고, 허용치(뷰 없는 값의 10% + 0.05ms)까지 가장 가까웠던 실행의 여유는 0.04ms입니다. 여유가 얇으므로 이 시험이 다시 실패하면 잡음이 아니라 비용이 늘어난 것으로 읽습니다. 같은 기기가 평소 부하를 받는 상태에서(2026-11-16, 두 커밋에서 서른 쌍) 뷰 넷의 비용은 프레임당 평균 0.166ms이고, 이때 뷰 없는 프레임 시간은 평균 1.92ms, 허용치는 0.242ms입니다. 한 쌍의 차이는 약 0.3ms씩 흔들리고, 두 화면을 재는 순서에 따른 차이는 없습니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
-    - #855의 비교(2026-11-19, macOS arm64, 디버그 빌드, 같은 기기와 같은 세션, 부하가 큰 상태): 고치기 전(창 핀 146d920b)의 뷰 넷 비용은 프레임당 0.132ms(표준오차 0.025ms), 뷰 없는 프레임 시간 1.757ms, 허용치 0.225ms입니다. 고친 뒤(창 핀 07ab59eb, 위치만 바뀐 뷰는 `setFrameOrigin:`으로 옮기고 위에 가린 것이 없으면 구멍 목록을 만들지 않음)는 0.138ms(표준오차 0.025ms), 1.732ms, 허용치 0.223ms입니다. 차이는 잡음 안에 있어 줄었다고 볼 수 없습니다. 포크의 측정에서 줄어든 몫은 뷰 넷에 프레임당 10~15µs로, 이 방법의 표준오차보다 작습니다. 뷰마다 드는 비용의 대부분은 뷰의 frame이 바뀔 때 AppKit이 창의 드래그 여백을 다시 계산하는 일(`_resetDragMarginsIfNeeded`)과 그에 따른 Core Animation 반영입니다. 레이어 위치만 옮기면 프레임당 29~33µs로 더 싸지만, NSView의 frame이 그려진 자리와 달라져 히트 테스트와 접근성 frame이 어긋나므로 쓰지 않습니다([leader, provisional] (darkpyonix leader, 2026-11-19)).
+    - **측정값(2026-12-27, CI 실행 52161807056, 프레임마다 더해진 시간).** macOS -0.103 ms(표준 오차 0.246, 허용 0.452), Linux -0.002 ms(0.022, 허용 0.117), Windows 0.035 ms(0.030, 허용 0.123), 웹 0.053 ms(0.020, 허용 0.096)입니다. Linux, Windows, 웹의 시험(`fr81_native_views_stay_inside_the_frame_budget_linux`, `_windows`, `_web`)은 CI에서 값을 기록만 하고 판정하지 않습니다. Android와 iOS는 아직 재지 않았습니다(#932).
+    - 측정값(2026-11-16, macOS arm64, 창 핀 a187dd1e, 디버그 빌드, 다섯 번 실행): 뷰가 없을 때 프레임 시간 1.34~1.43ms, 뷰 넷일 때 1.47~1.51ms입니다. 뷰 넷의 비용은 프레임당 0.08~0.14ms이고, 허용치(뷰 없는 값의 10% + 0.05ms)까지 가장 가까웠던 실행의 여유는 0.04ms입니다. 여유가 얇으므로 이 시험이 다시 실패하면 잡음이 아니라 비용이 늘어난 것으로 읽습니다. 같은 기기가 평소 부하를 받는 상태에서(2026-11-16, 두 커밋에서 서른 쌍) 뷰 넷의 비용은 프레임당 평균 0.166ms이고, 이때 뷰 없는 프레임 시간은 평균 1.92ms, 허용치는 0.242ms입니다. 한 쌍의 차이는 약 0.3ms씩 흔들리고, 두 화면을 재는 순서에 따른 차이는 없습니다([leader 승인: 기록] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)).
+    - #855의 비교(2026-11-19, macOS arm64, 디버그 빌드, 같은 기기와 같은 세션, 부하가 큰 상태): 고치기 전(창 핀 146d920b)의 뷰 넷 비용은 프레임당 0.132ms(표준오차 0.025ms), 뷰 없는 프레임 시간 1.757ms, 허용치 0.225ms입니다. 고친 뒤(창 핀 07ab59eb, 위치만 바뀐 뷰는 `setFrameOrigin:`으로 옮기고 위에 가린 것이 없으면 구멍 목록을 만들지 않음)는 0.138ms(표준오차 0.025ms), 1.732ms, 허용치 0.223ms입니다. 차이는 잡음 안에 있어 줄었다고 볼 수 없습니다. 포크의 측정에서 줄어든 몫은 뷰 넷에 프레임당 10~15µs로, 이 방법의 표준오차보다 작습니다. 뷰마다 드는 비용의 대부분은 뷰의 frame이 바뀔 때 AppKit이 창의 드래그 여백을 다시 계산하는 일(`_resetDragMarginsIfNeeded`)과 그에 따른 Core Animation 반영입니다. 레이어 위치만 옮기면 프레임당 29~33µs로 더 싸지만, NSView의 frame이 그려진 자리와 달라져 히트 테스트와 접근성 frame이 어긋나므로 쓰지 않습니다([leader 승인: 기록] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)).
     - 재는 방법: 뷰가 없는 화면을 재고 바로 이어서 뷰 넷인 화면을 재는 한 쌍을 열두 번 되풀이합니다. 비용은 쌍마다 잰 차이(뷰 넷 빼기 뷰 없음)의 평균이고, 허용치는 뷰 없는 값 평균의 10% + 0.05ms입니다. 비용에서 그 평균의 표준오차 두 배를 뺀 값이 허용치보다 크면 실패합니다. 이 방법은 기준을 프레임당 약 0.3ms의 분해능으로 확인합니다. 허용치를 그보다 적게 넘는 비용은 감당할 수 있는 표본에서 잡음과 구별되지 않습니다. 구별하려면 약 65쌍, 10분 가량의 측정이 필요합니다. 방법이 실제 비용에서 실패한다는 것은 따로 시험합니다: 뷰 넷인 화면의 스크롤 프레임마다 뷰 없는 화면만큼(0.5ms 이상)의 시간을 일부러 더하면 판정이 예산 초과로 나와야 하고, 이 시험은 CI에서도 판정합니다(시험 이름 fr81_the_frame_budget_method_catches_an_added_cost). 판정 규칙 자체는 창 없이 시험합니다(fr81_frame_budget_does_not_tell_an_overrun_inside_the_noise_from_noise_by_design 등). 어느 측정이든 프레임이 서른 장에 못 미치면 실패합니다([leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)).
     - CI 러너에서는 두 값을 "budget not judged on CI"라는 말과 함께 찍고 판정하지 않습니다(환경 변수 `CI`가 `true`일 때). 공유 러너의 프레임 시간은 예산의 10%보다 크게 흔들립니다. 프레임이 모자라면 CI에서도 실패합니다. 예산은 개발자 기기와 병합 게이트에서 판정합니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
 16. Web(헤드리스 Chromium): 등록부에 넣은 `<div>`를 붙이면 `NativeViewParent`가 `kind=Dom`, `handle=1`로 한 번 오고, 요소가 노드의 사각형을 따라 같은 프레임에 움직이며, 스크롤 밖으로 나간 절반과 위에 연 `Popover`의 둥근 구멍이 `clip-path`로 가려지고 구멍 안의 누름은 캔버스로 간다(시험 이름 fr81_web_slot_places_clips_and_holes_a_dom_element).

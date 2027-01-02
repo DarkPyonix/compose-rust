@@ -428,11 +428,13 @@ fn interval_at(intervals: &[Interval], index: usize) -> Option<(&Interval, usize
     None
 }
 
-/// The key of the item at `index`: its own, or its place in the list.
+/// The key of the item at `index`: its own, or one made of its place in the list. The number
+/// alone would be a key an application may give another item, and Compose refuses to lay out
+/// two items with one key.
 fn key_at(intervals: &[Interval], index: usize) -> String {
     interval_at(intervals, index)
         .and_then(|(interval, offset)| interval.key.as_ref().map(|key| key(offset)))
-        .unwrap_or_else(|| index.to_string())
+        .unwrap_or_else(|| format!("compose-item-{index}"))
 }
 
 /// The window of items, as a scope of its own that the range state invalidates.
@@ -457,10 +459,7 @@ fn Items(range: MutableState<Asked>, sent: Rc<RefCell<Sent>>, intervals: Rc<Vec<
         let Some((interval, local)) = interval_at(&intervals, index) else {
             continue;
         };
-        let item_key = interval
-            .key
-            .as_ref()
-            .map_or_else(|| index.to_string(), |key| key(local));
+        let item_key = key_at(&intervals, index);
         items.push((index, item_key.clone()));
         let content = Rc::clone(&interval.content);
         key(item_key.clone(), || {
@@ -520,6 +519,30 @@ mod tests {
         scope.items(3, |_| {});
         scope.items_keyed(2, |index| format!("k{index}"), |_| {});
         assert_eq!(scope.total(), 6);
+    }
+
+    #[test]
+    fn fr8_an_item_without_a_key_never_has_the_key_of_another() {
+        let mut scope = LazyListScope::default();
+        scope.item(|| {});
+        // Rows keyed by their number in a log, which are also places in this list.
+        scope.items_keyed(3, |index| index.to_string(), |_| {});
+        scope.items(2, |_| {});
+        scope.item(|| {});
+        let keys: Vec<String> = (0..scope.total())
+            .map(|index| key_at(&scope.intervals, index))
+            .collect();
+        assert_eq!(
+            keys[1..4],
+            ["0", "1", "2"],
+            "a keyed item keeps its own key"
+        );
+        let different: std::collections::HashSet<&String> = keys.iter().collect();
+        assert_eq!(
+            different.len(),
+            keys.len(),
+            "two items share a key: {keys:?}"
+        );
     }
 
     /// A list of `keys` that was sent the items in `window`.
