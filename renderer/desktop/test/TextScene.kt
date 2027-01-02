@@ -92,6 +92,9 @@ internal class TextScene(
         settle()
     }
 
+    /** Whether the last frame left nothing that asks for another, as a renderer asks its window. */
+    val atRest: Boolean get() = !scene.hasInvalidations() && !recomposer.hasPendingWork()
+
     /** Draws frames until nothing is left to compose, lay out or draw. */
     fun settle() {
         repeat(MAX_FRAMES) {
@@ -100,7 +103,7 @@ internal class TextScene(
             scene.measureAndLayout()
             scene.draw(surface.canvas.asComposeCanvas())
             frameTime += FRAME_NANOS
-            if (!scene.hasInvalidations() && !recomposer.hasPendingWork()) return
+            if (atRest) return
         }
     }
 
