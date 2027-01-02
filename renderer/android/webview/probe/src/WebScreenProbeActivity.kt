@@ -92,7 +92,7 @@ class WebScreenProbeActivity : Activity() {
     private fun webProcess(): Int? =
         manager.runningAppProcesses.orEmpty().firstOrNull { it.processName == "$packageName:web" }?.pid
 
-    private fun activityCount(): Int = manager.appTasks.sumOf { it.taskInfo.numActivities }
+    private fun activityCount(): Int = manager.appTasks.sumOf { it.taskInfo?.numActivities ?: 0 }
 
     private fun checkNoWebViewHere(whenever: String) {
         val loaded = File("/proc/self/maps").readLines().filter { "webviewchromium" in it.lowercase() }
