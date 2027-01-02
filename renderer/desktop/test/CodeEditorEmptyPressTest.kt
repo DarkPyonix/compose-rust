@@ -57,6 +57,7 @@ class CodeEditorEmptyPressTest {
 
     private fun withEditor(
         path: CodeEditorPath,
+        vararg more: Mutation,
         body: ComposeUiTest.(CodeEditorModel, SemanticsNodeInteraction) -> Unit,
     ) {
         if (path == CodeEditorPath.Drawn) installDrawnCodeEditor()
@@ -70,6 +71,7 @@ class CodeEditorEmptyPressTest {
                     Mutation.SetProp(EDITOR, PropertyKind.Text, PropertyValue.Text("one\ntwo\nthree")),
                     Mutation.SetProp(EDITOR, PropertyKind.FontSize, PropertyValue.Float(13f)),
                     Mutation.SetProp(EDITOR, PropertyKind.LineHeight, PropertyValue.Float(ROW)),
+                    *more,
                 ),
             )
             lateinit var host: ComposeRustHost
@@ -85,9 +87,16 @@ class CodeEditorEmptyPressTest {
         }
     }
 
-    private fun each(body: ComposeUiTest.(CodeEditorModel, SemanticsNodeInteraction) -> Unit) {
-        for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) withEditor(path, body)
+    private fun each(vararg more: Mutation, body: ComposeUiTest.(CodeEditorModel, SemanticsNodeInteraction) -> Unit) {
+        for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) withEditor(path, *more, body = body)
     }
+
+    /** Room above the first line, two rows tall: two floats in the wire's byte order. */
+    private val roomAbove = Mutation.SetProp(
+        EDITOR,
+        PropertyKind.ContentPaddingDp,
+        PropertyValue.Bytes(ByteArray(8) { at -> if (at < 4) ((2 * ROW).toRawBits() shr (8 * at)).toByte() else 0 }),
+    )
 
     private val end = CodePosition(2, 5)
 
@@ -109,6 +118,18 @@ class CodeEditorEmptyPressTest {
         waitForIdle()
         assertTrue(model.focused)
         assertEquals(end, model.selection.caret)
+    }
+
+    /** Right of the first line's end, so a caret put by the pointer's place along the line would not be at the start. */
+    @Test
+    fun fr38_a_press_above_the_first_line_focuses_the_editor_at_the_start() = each(roomAbove) { model, editor ->
+        editor.performMouseInput { click(Offset(IN_TEXT, 8 * ROW)) }
+        waitForIdle()
+        assertEquals(end, model.selection.caret)
+        editor.performMouseInput { click(Offset(IN_TEXT, ROW)) }
+        waitForIdle()
+        assertTrue(model.focused)
+        assertEquals(CodeSelection(CodePosition.Zero, CodePosition.Zero), model.selection)
     }
 
     @Test

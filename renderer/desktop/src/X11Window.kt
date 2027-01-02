@@ -56,7 +56,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val singleWindow = SingleWindowSession(host, onExit = { closed = true })
     singleWindow.attach()
     val asked = host.table.window
-    val options = nativeWindowOptions(host, backdropSupported = false)
+    val options = nativeWindowOptions(singleWindow, backdropSupported = false)
     val window = ForkX11Window()
     // The window's platform view slot: views are made against its X window and placed above
     // the scene by the fork's X11 native views.
@@ -185,6 +185,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
                     drag = { if (!framed) NativeCaptionDrag(linuxCaptionHeight, actions) },
                     overlay = { if (!framed && options.resizable) NativeResizeEdges() },
                     session = singleWindow,
+                    setTitle = window::setTitle,
                 )
             }
         }
@@ -275,7 +276,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
                     event.kind == WindowEvent.FILES_DROPPED ||
                     event.kind == WindowEvent.FILES_EXITED
                 ) {
-                    routeFileDrop(event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
+                    routeFileDrop(0, event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
                         window.readDroppedPaths()
                     }
                 }
