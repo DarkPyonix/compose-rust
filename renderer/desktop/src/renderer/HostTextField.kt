@@ -242,7 +242,7 @@ internal fun HostTextField(
     // narrowest width: it is as wide as it is laid out, so there is no token width for a
     // parent to size it by. The tokens that fit keep the mode's breaks, which is all
     // `Anywhere` asks of them.
-    val breakMode = fieldBreakMode(node.role(PropertyKind.WordBreak, WordBreak.entries.toTypedArray()))
+    val breakMode = fieldBreakMode(node.role(PropertyKind.WordBreak, WordBreak.entries))
     val masked = remember { PasswordVisualTransformation() }
     val fieldText = remember(chain, breakMode) {
         if (chain == null && breakMode == BreakMode.Normal) {

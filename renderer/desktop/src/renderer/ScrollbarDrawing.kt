@@ -57,7 +57,7 @@ internal fun scrollbarThickness(width: ScrollbarWidth?, tokenThickness: Dp): Dp?
 internal fun Modifier.hostScrollbar(node: Node, theme: ResolvedTheme, state: ScrollState, vertical: Boolean): Modifier {
     val style = theme.rules.scroll(theme)
     val thickness = scrollbarThickness(
-        node.role(PropertyKind.ScrollbarWidth, ScrollbarWidth.entries.toTypedArray()),
+        node.role(PropertyKind.ScrollbarWidth, ScrollbarWidth.entries),
         style.scrollbarThickness,
     ) ?: return this
     val shown = style.persistentScrollbar || state.isScrollInProgress

@@ -1271,8 +1271,8 @@ private fun Node.buildTextInput(
         maxLines = maxLines(),
         softWrap = (property(PropertyKind.SoftWrap) as? PropertyValue.Bool)?.value != false,
         tabSize = intProp(PropertyKind.TabSize)?.toInt() ?: TextInput.DEFAULT_TAB_SIZE,
-        wordBreak = role(PropertyKind.WordBreak, WordBreak.entries.toTypedArray()),
-        overflowWrap = role(PropertyKind.OverflowWrap, OverflowWrap.entries.toTypedArray()),
+        wordBreak = role(PropertyKind.WordBreak, WordBreak.entries),
+        overflowWrap = role(PropertyKind.OverflowWrap, OverflowWrap.entries),
         absoluteSize = when (val value = property(PropertyKind.AbsoluteSize)) {
             is PropertyValue.Bool -> value.value
             is PropertyValue.Integer -> value.value != 0L
@@ -1282,7 +1282,7 @@ private fun Node.buildTextInput(
         // Observed only for what kind of colour it is. The colour itself is read while the
         // text is drawn, through the colour the text is given, so a new colour redraws it.
         color = paintPropByKind(PropertyKind.Color),
-        textAlign = role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray()),
+        textAlign = role(PropertyKind.TextAlign, TextAlign.entries),
         overflow = overflow(),
         fontFeatures = features,
     )

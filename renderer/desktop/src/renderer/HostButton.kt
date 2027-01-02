@@ -89,7 +89,7 @@ internal fun HostButton(
     val inMenu = node.isMenuButton()
     val checked = node.flag(PropertyKind.Checked, default = false)
     val alignStart = inMenu ||
-        node.role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray()) == TextAlign.Start
+        node.role(PropertyKind.TextAlign, TextAlign.entries) == TextAlign.Start
     val kind = node.buttonKind()
     val style = node.buttonLook(theme)
     val interactions = press?.source ?: remember { MutableInteractionSource() }
@@ -147,7 +147,7 @@ internal fun HostButton(
     }
     // Read before the decoration, because how much room the button needs depends on it.
     val wordless = node.text(PropertyKind.Text).isEmpty() &&
-        node.role(PropertyKind.Icon, IconRole.entries.toTypedArray()) != null
+        node.role(PropertyKind.Icon, IconRole.entries) != null
     // The room the node asked for round its own label replaces the design system's, for
     // this button only. It arrives as the four-sided padding, which on a button is the room
     // inside it; the plain padding stays the room around it. The label is centred, so each
@@ -242,7 +242,7 @@ internal fun HostButton(
     }
     val text = node.text(PropertyKind.Text)
     val shortcut = node.text(PropertyKind.ShortcutLabel)
-    val icon = node.role(PropertyKind.Icon, IconRole.entries.toTypedArray())
+    val icon = node.role(PropertyKind.Icon, IconRole.entries)
     val ellipsis = node.overflow(ComposeOverflow.Ellipsis)
     // A button with a glyph and no word is still a button with a name. The role is what
     // the glyph means, so it is what the name is made of, and assistive technology never
@@ -287,7 +287,7 @@ internal fun HostButton(
             // children still pushes whatever follows it to the button's inner edge, because
             // a Row with a weighted child fills the width it is given.
             val inheritedStyle = InheritedTextStyle(
-                typeRole = node.role(PropertyKind.TypeRole, dev.darkpyonix.composerust.protocol.TypeRole.entries.toTypedArray()),
+                typeRole = node.role(PropertyKind.TypeRole, dev.darkpyonix.composerust.protocol.TypeRole.entries),
                 fontWeight = node.intProp(PropertyKind.FontWeight)?.toInt(),
             )
             CompositionLocalProvider(

@@ -1497,7 +1497,7 @@ private val MIN_SNAP_FLING_VELOCITY = 400.dp
  */
 @Composable
 private fun rememberItemStartSnap(node: Node, state: ScrollState, vertical: Boolean): ItemStartSnap? {
-    if (node.role(PropertyKind.Snap, Snap.entries.toTypedArray()) != Snap.ItemStart) return null
+    if (node.role(PropertyKind.Snap, Snap.entries) != Snap.ItemStart) return null
     val density by rememberUpdatedState(LocalDensity.current)
     val snap = remember(node.id, state, vertical) { ItemStartSnap(node, state, vertical) { density } }
     snap.layoutDirection = LocalLayoutDirection.current
