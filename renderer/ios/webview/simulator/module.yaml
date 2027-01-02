@@ -21,12 +21,12 @@ repositories:
 dependencies:
   - $compose.runtime
   - $compose.foundation
-  - org.jetbrains.compose.material3:material3:1.13.0-rc01
+  - org.jetbrains.compose.material3:material3:1.13.0
   - $compose.ui
   # The same coordinates as the `#webview:` lines of renderer/ios/module.yaml; they move
   # together with the fork pin.
-  - org.thisisthepy.compose.window:common:1.13.0-rc01-ext.3
-  - org.thisisthepy.compose.window:apple-webview:1.13.0-rc01-ext.3
+  - org.thisisthepy.compose.window:common:1.13.0-ext.1
+  - org.thisisthepy.compose.window:apple-webview:1.13.0-ext.1
   # The cases check with its assertions.
   - $kotlin.test
 
@@ -35,7 +35,7 @@ settings:
   # compiled here and do not compile against another.
   compose:
     enabled: true
-    version: 1.13.0-rc01
+    version: 1.13.0
   kotlin:
     optIns:
       - kotlinx.cinterop.ExperimentalForeignApi

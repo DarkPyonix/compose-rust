@@ -12,6 +12,7 @@ import org.thisisthepy.compose.window.WebViewConfig
 import org.thisisthepy.compose.window.WebViewHost
 import org.thisisthepy.compose.window.WebViewListener
 import org.thisisthepy.compose.window.WebViewOrigins
+import org.thisisthepy.compose.window.WebViewState
 
 // The `WebView` node over the toolkit's webview host (org.thisisthepy.compose.window): a node's
 // settings become a `WebViewConfig`, the view is attached to the node's native view slot once
@@ -157,12 +158,16 @@ internal class WebViewNodeController internal constructor(
         when {
             current == null || view == null && !reportedUnavailable -> make(next)
             view == null -> Unit
-            !next.sameViewAs(current) -> {
-                takeDown()
-                make(next)
-            }
-            next.url != current.url || next.html != current.html || next.baseUrl != current.baseUrl -> load(view, next)
+            !next.sameViewAs(current) -> makeAgain(next)
+            next.url != current.url || next.html != current.html || next.baseUrl != current.baseUrl ->
+                if (view.state == WebViewState.Gone) makeAgain(next) else load(view, next)
         }
+    }
+
+    /** A new view in place of the one there is: what a view is made with changed, or its page's process ended. */
+    private fun makeAgain(settings: WebViewSettings) {
+        takeDown()
+        make(settings)
     }
 
     /** The origins the content now set may go to with no handler; the view's listener reads them. */
@@ -298,7 +303,9 @@ internal class WebViewNodeController internal constructor(
 
     override fun reload() {
         val view = view ?: return
-        view.reload()
+        val settings = settings ?: return
+        // A view whose page's process ended never answers again, so the page opens in a new one.
+        if (view.state == WebViewState.Gone) makeAgain(settings) else view.reload()
     }
 
     override fun stop() {
