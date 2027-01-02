@@ -216,7 +216,7 @@ REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
 # returns (fork #492), a macOS drawable fits its window again once a resize is over (fork #501), and
 # an X11 window sends its icon at 256 pixels a side at most (fork #494).
 # The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
-WINDOW_REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
+WINDOW_REVISION="19deff2547b2deee15e1e280e1312f334d0cc5b3"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
