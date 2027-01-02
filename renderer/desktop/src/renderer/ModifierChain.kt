@@ -53,8 +53,10 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.composed
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
@@ -179,9 +181,7 @@ internal fun Modifier.placed(
  * smaller box, and the padding belongs to the node.
  */
 private fun List<ProtocolModifier>.pointerPlace(): Int {
-    val padding = indexOfFirst {
-        it is ProtocolModifier.Padding || it is ProtocolModifier.PaddingEach || it is ProtocolModifier.PaddingRole
-    }.let { if (it < 0) size else it }
+    val padding = indexOfFirst { it.isPadding() }.let { if (it < 0) size else it }
     var place = -1
     for ((index, value) in withIndex()) {
         val moves = value is ProtocolModifier.Transform || value is ProtocolModifier.Transform3D ||
@@ -194,6 +194,56 @@ private fun List<ProtocolModifier>.pointerPlace(): Int {
 }
 
 /**
+ * The surface a widget is drawn on by its design system, for a widget that has one: a card, a
+ * button, a field. A node without one is drawn by its modifiers alone.
+ */
+internal class NodeSurface(
+    /** The outline the surface is drawn in: the node's own corners, or the design system's. */
+    val shape: Shape,
+    /** The colour a press is drawn in, unless the node names one. Null for the reading ink. */
+    val ink: Color? = null,
+    /**
+     * Whether the node's chain draws the press. A widget whose press is a fade of all of it
+     * fades its chain with it and needs nothing drawn.
+     */
+    val drawsPress: Boolean = true,
+)
+
+/**
+ * Where in this list the node's surface is drawn, which is the box its press, hover, focus
+ * ring and overlay cover: the index of the modifier that draws it, the size of the list for
+ * a widget that draws it inside all of them ([inside]), or null for a node that draws
+ * nothing to keep to.
+ *
+ * A fill is the surface before anything else, because it is what a press is seen against. A
+ * node with no fill has the outline it draws, and one with neither has the corner it cuts.
+ */
+private fun List<ProtocolModifier>.surfacePlace(inside: Boolean): Int? {
+    if (any { it is ProtocolModifier.Material || it is ProtocolModifier.Backdrop }) return 0
+    val filled = indexOfFirst { it is ProtocolModifier.Background || it is ProtocolModifier.BackgroundBrush }
+    if (filled >= 0) return filled
+    if (inside) return size
+    val outlined = indexOfFirst {
+        (it is ProtocolModifier.Border && it.width > 0f) || it is ProtocolModifier.BorderEach ||
+            (it is ProtocolModifier.Elevation && it.value > 0f) || it is ProtocolModifier.Shadow
+    }
+    if (outlined >= 0) return outlined
+    return indexOfFirst {
+        it is ProtocolModifier.Shape || it is ProtocolModifier.ShapeRole ||
+            (it is ProtocolModifier.Clip && it.enabled)
+    }.takeIf { it >= 0 }
+}
+
+/** Whether what comes after this modifier, padding aside, has a box other than the one before it. */
+private fun ProtocolModifier.changesTheBox(): Boolean =
+    this is ProtocolModifier.Offset || this is ProtocolModifier.RequiredSize ||
+    this is ProtocolModifier.Transform || this is ProtocolModifier.Transform3D ||
+    this is ProtocolModifier.Motion || this is ProtocolModifier.UnboundedWidth
+
+private fun ProtocolModifier.isPadding(): Boolean = this is ProtocolModifier.Padding ||
+    this is ProtocolModifier.PaddingEach || this is ProtocolModifier.PaddingRole
+
+/**
  * Rebuilds a Compose `Modifier` chain from the Host's modifier value list.
  *
  * List order is chain order, so `[Padding(16), FillMaxWidth]` and the reverse differ exactly
@@ -201,26 +251,32 @@ private fun List<ProtocolModifier>.pointerPlace(): Int {
  *
  * Roles are resolved here against the active design system's token table:
  * the Host sent a role, the Renderer decides what it measures.
+ *
+ * This is the one place that decides where a node's surface is and what shape it has. Its
+ * fill, border, shadow and clip, and the press, hover, focus ring and overlay laid over them,
+ * all take that answer, so no order of modifiers can make them differ.
  */
 internal fun List<ProtocolModifier>.toComposeModifier(
     nodeId: Int,
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
     animated: (() -> dev.darkpyonix.composerust.ui.node.AnimatedNode)? = null,
-    containerClickHandler: Long? = null,
-    containerEnabled: Boolean = true,
-    containerShape: Shape? = null,
+    clickHandler: Long? = null,
+    enabled: Boolean = true,
+    /** The surface the node's widget draws inside this chain, for a widget that has one. */
+    widgetSurface: NodeSurface? = null,
     pressColor: Color = theme.color(ColorRole.OnSurface),
-    allowPress: Boolean = true,
     allowPadding: Boolean = true,
     pointerEvents: Modifier? = null,
     motionFinished: ((initialValue: IntSize, targetValue: IntSize) -> Unit)? = null,
     /**
-     * Where a press on this node puts its scale, for a node that can be pressed. The scale
-     * is applied here, outside everything the node draws, so its fill, border and shadow
-     * shrink with its content and the tint laid over them still covers them exactly.
+     * The press of a node that can be pressed, or null. Its scale is applied here, outside
+     * everything the node draws, so its fill, border and shadow shrink with its content and
+     * the tint laid over them still covers them exactly.
      */
-    pressScale: PressScale? = null,
+    press: NodePress? = null,
+    /** Whether this is the menu entry the keyboard is on, which is marked on its surface. */
+    keyboardEntry: Boolean = false,
     /**
      * Whether a width is rounded up to whole device pixels rather than to the nearest: a
      * text's. A Host gives a text the unrounded width it measured, and that width rounded
@@ -230,8 +286,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
 ): Modifier {
     // The last Shape or ShapeRole in the list is what clips, what the border
     // follows and what the background fills, whatever their order in the chain.
-    val shape = resolvedShape(theme)
-    val pressShape = containerShape ?: shape
+    val shape = widgetSurface?.shape ?: resolvedShape(theme)
     val feedback = lastOrNull { it is ProtocolModifier.PressFeedback } as? ProtocolModifier.PressFeedback
     val hoverStyle = lastOrNull { it is ProtocolModifier.HoverStyle } as? ProtocolModifier.HoverStyle
     val focusRing = lastOrNull { it is ProtocolModifier.FocusRing } as? ProtocolModifier.FocusRing
@@ -275,38 +330,48 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     var transformSeen = false
     var transform3DSeen = false
     var borderSeen = false
-    var pressableAttached = false
-    fun attachPressableIfNeeded(chain: Modifier): Modifier {
-        if (pressableAttached || containerClickHandler == null) return chain
-        pressableAttached = true
-        return chain.pressable(
-            nodeId,
-            containerClickHandler,
-            containerEnabled,
-            dispatcher,
-            theme,
-            pressShape,
-            feedback,
-            pressColor,
-            hoverStyle,
-            focusRing,
-            pressStyle,
-            pressScale,
-        )
-    }
-    // A paint laid over the node, in the same outline its background fills. It goes in
-    // where the padding starts, the place the press feedback goes, so it covers the box the
-    // background and the border are drawn in rather than the padded content alone, and it
-    // draws after the content inside it. It only draws, so the node keeps its size.
+    // What is laid over the node's surface is attached once, in the box that surface is drawn
+    // in: after it, and ahead of the first modifier that makes the box a different one. A
+    // node that draws no surface has the box outside its padding, which is its own room.
+    val place = surfacePlace(inside = widgetSurface != null)
+    val naturalWidth = any { it is ProtocolModifier.UnboundedWidth }
+    val surfaceEnd = indices.firstOrNull { index ->
+        val value = this[index]
+        when {
+            value.isPadding() -> allowPadding && index >= (place ?: 0)
+            place == null || index < place -> false
+            // The size report brings the natural width in ahead of it.
+            value is ProtocolModifier.ObserveSize -> naturalWidth
+            else -> value.changesTheBox()
+        }
+    } ?: size
+    // A paint laid over the node, in the same outline its background fills. It draws after
+    // the content inside it and only draws, so the node keeps its size.
     val overlay = lastOrNull { it is ProtocolModifier.Overlay } as ProtocolModifier.Overlay?
-    var overlayAttached = overlay == null
-    fun attachOverlayIfNeeded(chain: Modifier): Modifier {
-        if (overlayAttached || overlay == null) return chain
-        overlayAttached = true
-        return theme.brush(overlay.paint)?.let { brush -> chain.overlayPaint(brush, shape) }
-            ?: chain.composed { reportUnknownBrush(nodeId, overlay.paint, dispatcher) }
+    val onClick = (lastOrNull { it is ProtocolModifier.Clickable } as ProtocolModifier.Clickable?)?.handlerId
+        ?: clickHandler
+    fun overSurface(chain: Modifier): Modifier {
+        val marked = if (keyboardEntry) {
+            // An entry that draws no surface has no corners to follow, and gets a menu's own.
+            chain.keyboardEntryMark(theme, if (place == null) RoundedCornerShape(6.dp) else shape)
+        } else {
+            chain
+        }
+        val pressed = when {
+            press == null -> marked
+            onClick != null -> marked.pressable(
+                nodeId, onClick, enabled, dispatcher, theme, shape, press, feedback, pressColor,
+                hoverStyle, focusRing, pressStyle, role = declaredRole(),
+            )
+            // The widget hears the press inside this chain, and it is drawn here.
+            else -> marked.pressDrawn(
+                press, enabled, theme, shape, pressColor, feedback, hoverStyle, focusRing, pressStyle, scaled = press,
+            )
+        }
+        if (overlay == null) return pressed
+        return theme.brush(overlay.paint)?.let { brush -> pressed.overlayPaint(brush, shape) }
+            ?: pressed.composed { reportUnknownBrush(nodeId, overlay.paint, dispatcher) }
     }
-    fun beforePadding(chain: Modifier): Modifier = attachOverlayIfNeeded(attachPressableIfNeeded(chain))
     // A node that asks for its natural width is measured with no maximum width, and still
     // takes only the width its parent offered. What comes after this in the chain, the size
     // report included, sees the natural width; the parent sees the clamped one. The content
@@ -337,7 +402,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     // outside everything else this node draws.
     val hoverFade = hoverStyle?.contentAlpha
         ?.takeIf { it.isFinite() && it != 1f }
-        ?.let { alpha -> Modifier.hoverFade(containerEnabled, alpha.coerceIn(0f, 1f)) }
+        ?.let { alpha -> Modifier.hoverFade(enabled, alpha.coerceIn(0f, 1f)) }
         ?: Modifier
     // An alpha mask covers everything the node draws, its surface, shadow, background,
     // border and children, as one composited group, so it goes outside all of them whatever
@@ -380,12 +445,12 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             finished = motionFinished,
         )
     }
-    val pressLayer = if (pressScale == null) {
+    val pressLayer = if (press == null) {
         Modifier
     } else {
         // Read in the draw pass, so a press redraws the node and does not recompose it.
         Modifier.graphicsLayer {
-            val scale = pressScale.running?.value ?: 1f
+            val scale = press.running?.value ?: 1f
             scaleX = scale
             scaleY = scale
         }
@@ -393,7 +458,8 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     val outermost = pressLayer.then(hoverFade).then(if (mask != null && maskAfter < 0) maskLayer else Modifier).then(
         if (pointerEvents != null && pointerAfter < 0) pointerEvents.then(surface) else surface,
     ).then(sizeMotionLayer)
-    val folded = foldIndexed(outermost) { index, chain, value ->
+    val folded = foldIndexed(outermost) { index, outside, value ->
+        val chain = if (index == surfaceEnd) overSurface(outside) else outside
         val next = when (value) {
             is ProtocolModifier.WindowDrag -> chain.composed {
                 val drag = LocalWindowDrag.current
@@ -439,14 +505,14 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             // Applied round the whole node where it is rendered, outside every other
             // modifier, so the area it grows is centred on the box the node is drawn in.
             is ProtocolModifier.MinTouchTarget -> chain
-            // Laid over the node where its padding starts, through `beforePadding` above.
+            // Laid over the node's surface, through `overSurface` above.
             is ProtocolModifier.Overlay -> chain
             // Applied round the whole node where it is rendered, outside every other modifier,
             // so its background, border and clip stay with it while the rest scrolls.
             is ProtocolModifier.Sticky -> chain
             is ProtocolModifier.Empty -> chain
             is ProtocolModifier.Padding ->
-                if (allowPadding) beforePadding(chain).padding(value.value.dp) else chain
+                if (allowPadding) chain.padding(value.value.dp) else chain
             is ProtocolModifier.MatchParentSize -> chain
             is ProtocolModifier.FillMaxWidth -> chain.fillMaxWidth()
             is ProtocolModifier.FillMaxHeight -> chain.fillMaxHeight()
@@ -479,27 +545,19 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                 backgroundSeen = true
                 if (holder == null) chain.background(brush, shape) else chain.animatedBackground(brush, shape, holder)
             } ?: chain.composed { reportUnknownBrush(nodeId, value.paint, dispatcher) }
-            is ProtocolModifier.Clickable -> {
-                pressableAttached = true
-                if (allowPress) {
-                    chain.pressable(
-                        nodeId, value.handlerId, containerEnabled, dispatcher, theme, shape, feedback, pressColor,
-                        hoverStyle, focusRing, pressStyle, pressScale,
-                    )
-                } else {
-                    chain
-                }
-            }
+            // Heard and drawn over the node's surface, through `overSurface` above, wherever
+            // it stands in the list.
+            is ProtocolModifier.Clickable -> chain
 
             is ProtocolModifier.PaddingEach ->
                 if (allowPadding) {
-                    beforePadding(chain).padding(value.start.dp, value.top.dp, value.end.dp, value.bottom.dp)
+                    chain.padding(value.start.dp, value.top.dp, value.end.dp, value.bottom.dp)
                 } else {
                     chain
                 }
             is ProtocolModifier.PaddingRole ->
                 if (allowPadding) {
-                    beforePadding(chain).padding(theme.space(value.role))
+                    chain.padding(theme.space(value.role))
                 } else {
                     chain
                 }
@@ -539,7 +597,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                     chain.composed {
                         val source = remember { MutableInteractionSource() }
                         val hovered by source.collectIsHoveredAsState()
-                        drawn(Modifier.hoverable(source, containerEnabled), if (hovered && containerEnabled) hoverBrush else brush)
+                        drawn(Modifier.hoverable(source, enabled), if (hovered && enabled) hoverBrush else brush)
                     }
                 }
             } ?: chain.composed { reportUnknownBrush(nodeId, value.paint, dispatcher) }
@@ -704,7 +762,8 @@ internal fun List<ProtocolModifier>.toComposeModifier(
         val masked = if (index == maskAfter) next.then(maskLayer) else next
         if (index == pointerAfter && pointerEvents != null) masked.then(pointerEvents) else masked
     }
-    return beforePadding(attachUnboundedWidthIfNeeded(folded))
+    val whole = attachUnboundedWidthIfNeeded(folded)
+    return if (surfaceEnd == size) overSurface(whole) else whole
 }
 
 /**
@@ -1283,7 +1342,7 @@ internal fun List<ProtocolModifier>.weightOf(): ChildWeight? =
  * are drawn over its content in the shape it is drawn in.
  *
  * A pointer-only handler would lose all but the first of those, which is why `Clickable`
- * and the `OnClick` property of a container both come through here.
+ * and the `OnClick` property of a container or a button both come through here.
  */
 internal fun Modifier.pressable(
     nodeId: Int,
@@ -1292,28 +1351,75 @@ internal fun Modifier.pressable(
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
     shape: Shape,
-    feedback: ProtocolModifier.PressFeedback? = null,
-    pressColor: Color = theme.color(ColorRole.OnSurface),
-    hoverStyle: ProtocolModifier.HoverStyle? = null,
-    focusRing: ProtocolModifier.FocusRing? = null,
-    pressStyle: ProtocolModifier.PressStyle? = null,
-    pressScale: PressScale? = null,
+    press: NodePress,
+    feedback: ProtocolModifier.PressFeedback?,
+    pressColor: Color,
+    hoverStyle: ProtocolModifier.HoverStyle?,
+    focusRing: ProtocolModifier.FocusRing?,
+    pressStyle: ProtocolModifier.PressStyle?,
+    /** What the Host said the node is, or a button where it said nothing. */
+    role: Role?,
 ): Modifier = composed {
-    val source = remember(nodeId, handlerId) { MutableInteractionSource() }
+    val source = press.source
     val overlayFocusStack = LocalOverlayFocusStack.current
     val focusRequester = remember(nodeId) { FocusRequester() }
     this
         .focusRequester(focusRequester)
         .onFocusChanged { state -> overlayFocusStack.noteFocused(focusRequester, state.isFocused) }
-        .pressFeedback(source, enabled, theme, shape, pressColor, feedback, pressStyle, pressScale)
+        .pressFeedback(source, enabled, theme, shape, pressColor, feedback, pressStyle, scaled = press)
         .hoverable(source, enabled)
         .clickable(
             interactionSource = source,
             indication = null,
             enabled = enabled,
-            role = Role.Button,
+            role = role ?: Role.Button,
         ) { dispatcher.dispatch(HostEvent.Clicked(nodeId, handlerId)) }
         .hoverAndFocusRing(source, enabled, theme, shape, hoverStyle, focusRing)
+}
+
+/**
+ * Draws the press, the hover and the keyboard focus ring of a surface that is heard
+ * elsewhere, by a [pressTarget] with the same [press].
+ */
+internal fun Modifier.pressDrawn(
+    press: NodePress,
+    enabled: Boolean,
+    theme: ResolvedTheme,
+    shape: Shape,
+    ink: Color,
+    feedback: ProtocolModifier.PressFeedback? = null,
+    hoverStyle: ProtocolModifier.HoverStyle? = null,
+    focusRing: ProtocolModifier.FocusRing? = null,
+    pressStyle: ProtocolModifier.PressStyle? = null,
+    scaled: NodePress? = null,
+): Modifier = onPlaced { press.surface = it }
+    .pressFeedback(press.source, enabled, theme, shape, ink, feedback, pressStyle, scaled, heard = press)
+    .hoverAndFocusRing(press.source, enabled, theme, shape, hoverStyle, focusRing)
+
+/** Hears the presses, the hover and the focus that a [pressDrawn] with the same [press] draws. */
+internal fun Modifier.pressTarget(
+    press: NodePress,
+    enabled: Boolean,
+    role: Role? = null,
+    selected: Boolean? = null,
+    onClick: () -> Unit,
+): Modifier = onPlaced { press.target = it }.takesPress(press.source, enabled, role, selected, null, onClick)
+
+/**
+ * Marks the entry of a menu the keyboard is on, in the entry's own outline: a fill behind
+ * what the entry draws inside it, and a ring over it.
+ */
+private fun Modifier.keyboardEntryMark(theme: ResolvedTheme, shape: Shape): Modifier {
+    val fill = theme.color(ColorRole.SurfaceVariant).copy(alpha = 0.65f)
+    val ring = theme.color(ColorRole.Primary).copy(alpha = 0.85f)
+    return drawWithContent {
+        drawOutline(shape.createOutline(size, layoutDirection, this), fill)
+        drawContent()
+        val stroke = 1.5.dp.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+        val inner = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
+        val outline = shape.createOutline(inner, layoutDirection, this)
+        translate(stroke / 2f, stroke / 2f) { drawOutline(outline, ring, style = Stroke(stroke)) }
+    }
 }
 
 /**
@@ -1534,14 +1640,30 @@ private const val RIPPLE_OUT_MILLIS = 150
 private val RIPPLE_EASING = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 
 /**
- * The scale a press gives a node, handed from where the press is heard to where the node is
- * drawn. The press is heard inside the node's padding, and what shrinks is the whole node:
- * its fill, its border and its shadow with its content.
+ * The press of one node, shared by where it is heard, where it is drawn and the widget that
+ * answers it with its own colours.
  */
 @Stable
-internal class PressScale {
-    /** The running scale, or null while the node has no press layer that shrinks it. */
+internal class NodePress {
+    val source = MutableInteractionSource()
+
+    /**
+     * The scale the press gives the node, or null while it has no press layer that shrinks
+     * it. The press is drawn on the node's surface, and what shrinks is the whole node: its
+     * fill, its border and its shadow with its content.
+     */
     var running: State<Float>? by mutableStateOf(null)
+
+    /** Where the press is drawn and where it is heard, when those are two boxes. */
+    var surface: LayoutCoordinates? = null
+    var target: LayoutCoordinates? = null
+
+    /** A [position] in the box that heard the press, in the box that draws it. */
+    fun onSurface(position: Offset): Offset {
+        val drawn = surface?.takeIf { it.isAttached } ?: return position
+        val heard = target?.takeIf { it.isAttached } ?: return position
+        return if (position.isSpecified) drawn.localPositionOf(heard, position) else position
+    }
 }
 
 /**
@@ -1559,7 +1681,10 @@ internal fun Modifier.pressFeedback(
     ink: Color,
     feedback: ProtocolModifier.PressFeedback?,
     pressStyle: ProtocolModifier.PressStyle? = null,
-    outer: PressScale? = null,
+    /** The press of a node whose own layer, further out, takes the scale. */
+    scaled: NodePress? = null,
+    /** The press that says where it was heard, when that is another box than this one. */
+    heard: NodePress? = null,
 ): Modifier = composed {
     var visible by remember(source) { mutableStateOf(false) }
     // Where the press landed, for a ripple to start from. Unspecified is the centre, which
@@ -1577,7 +1702,7 @@ internal fun Modifier.pressFeedback(
                     is PressInteraction.Press -> {
                         release?.cancel()
                         started = kotlin.time.TimeSource.Monotonic.markNow()
-                        origin = interaction.pressPosition
+                        origin = heard?.onSurface(interaction.pressPosition) ?: interaction.pressPosition
                         presses += 1
                         visible = true
                     }
@@ -1634,10 +1759,10 @@ internal fun Modifier.pressFeedback(
             easing = if (target == 1f) PRESS_OUT_EASING else pressIn,
         ),
     )
-    if (outer != null) {
-        DisposableEffect(outer, scale) {
-            outer.running = scale
-            onDispose { if (outer.running === scale) outer.running = null }
+    if (scaled != null) {
+        DisposableEffect(scaled, scale) {
+            scaled.running = scale
+            onDispose { if (scaled.running === scale) scaled.running = null }
         }
     }
     val tint = state.tint
@@ -1646,7 +1771,7 @@ internal fun Modifier.pressFeedback(
     val tintColor = pressStyle?.tint?.let { theme.color(it) } ?: ink
     // A node's own layer is further out, round its fill and its border. A surface with no
     // such layer shrinks here, with what is inside it.
-    val scaled = if (outer != null) {
+    val shrunk = if (scaled != null) {
         this
     } else {
         this.graphicsLayer {
@@ -1654,7 +1779,7 @@ internal fun Modifier.pressFeedback(
             scaleY = scale.value
         }
     }
-    scaled
+    shrunk
         .drawWithContent {
             drawContent()
             if (enabled && visible && tint > 0f) {
@@ -1918,27 +2043,37 @@ internal fun Modifier.pressSurface(
     onClick: () -> Unit,
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
-    val pressed = this.pressFeedback(source, enabled, theme, shape, ink, feedback = null)
-    val taking = if (selected != null) {
-        pressed.selectable(
-            selected = selected,
-            interactionSource = source,
-            indication = null,
-            enabled = enabled,
-            role = role,
-            onClick = onClick,
-        )
-    } else {
-        pressed.clickable(
-            interactionSource = source,
-            indication = null,
-            enabled = enabled,
-            onClickLabel = onClickLabel,
-            role = role,
-            onClick = onClick,
-        )
-    }
-    taking.hoverAndFocusRing(source, enabled, theme, shape)
+    this.pressFeedback(source, enabled, theme, shape, ink, feedback = null)
+        .takesPress(source, enabled, role, selected, onClickLabel, onClick)
+        .hoverAndFocusRing(source, enabled, theme, shape)
+}
+
+/** A click, Enter or Space runs [onClick], and [source] reports them. Draws nothing. */
+private fun Modifier.takesPress(
+    source: MutableInteractionSource,
+    enabled: Boolean,
+    role: Role?,
+    selected: Boolean?,
+    onClickLabel: String?,
+    onClick: () -> Unit,
+): Modifier = if (selected != null) {
+    selectable(
+        selected = selected,
+        interactionSource = source,
+        indication = null,
+        enabled = enabled,
+        role = role,
+        onClick = onClick,
+    )
+} else {
+    clickable(
+        interactionSource = source,
+        indication = null,
+        enabled = enabled,
+        onClickLabel = onClickLabel,
+        role = role,
+        onClick = onClick,
+    )
 }
 
 /**

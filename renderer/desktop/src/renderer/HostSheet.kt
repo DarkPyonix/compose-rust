@@ -337,22 +337,7 @@ internal fun HostSheet(
         ?: defaultScrim
 
     val shape = if (node.setsOwnShape()) {
-        node.containerShape(
-            dev.darkpyonix.composerust.design.ContainerStyle(
-                container = style.container,
-                content = androidx.compose.ui.graphics.Color.Unspecified,
-                shape = style.shape,
-                elevation = style.elevation,
-                borderWidth = style.borderWidth,
-                borderColor = style.borderColor,
-                horizontalPadding = 0.dp,
-                verticalPadding = 0.dp,
-                separator = null,
-                scrim = style.scrim,
-                typeRole = dev.darkpyonix.composerust.protocol.TypeRole.Body,
-            ),
-            theme,
-        )
+        node.containerShape(style.shape, theme)
     } else {
         theme.overlay?.sheetCornerRadius?.takeIf { it > 0 }?.let {
             if (bottom) {

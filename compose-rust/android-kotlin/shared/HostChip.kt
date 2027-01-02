@@ -14,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -27,6 +26,7 @@ import dev.darkpyonix.composerust.protocol.IconRole
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.Node
+import dev.darkpyonix.composerust.ui.groupAlpha
 import dev.darkpyonix.composerust.ui.role
 import dev.darkpyonix.composerust.ui.textStyle
 import dev.darkpyonix.composerust.ui.overflow
@@ -61,15 +61,24 @@ internal fun HostChip(
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
 
+    val alpha = when {
+        !enabled -> style.disabledAlpha
+        pressed -> style.pressedAlpha
+        else -> 1f
+    }
+    // The fade goes round the node's own modifiers, so a background the Host gave the chip
+    // fades with the chip's.
+    val faded = Modifier.groupAlpha { alpha }.then(modifier)
+
     val operable = if (handlerId == null) {
         // Still announced as chosen or not, so assistive technology reads the same state
         // the screen shows, even on a chip nobody can press.
-        modifier.semantics { selected = chosen }
+        faded.semantics { selected = chosen }
     } else {
         // Indication is null because the press feedback is the design system's, and a
         // ripple is only one system's answer. The click carries nothing: whether this
         // chip toggles or clears its neighbours is the Host's business.
-        modifier.selectable(
+        faded.selectable(
             selected = chosen,
             interactionSource = interactions,
             indication = null,
@@ -79,15 +88,8 @@ internal fun HostChip(
     }
 
     val content = if (chosen) style.selectedContent else style.content
-    val alpha = when {
-        !enabled -> style.disabledAlpha
-        pressed -> style.pressedAlpha
-        else -> 1f
-    }
-
     Row(
         modifier = operable
-            .alpha(alpha)
             .chipFrame(style, chosen)
             .defaultMinSize(minHeight = style.height)
             .padding(horizontal = style.horizontalPadding),

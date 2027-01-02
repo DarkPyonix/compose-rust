@@ -110,6 +110,10 @@ internal fun Node.declaredSemanticsRole(): SemanticsRole? {
     return declared?.role?.takeIf { it != SemanticsRole.None }
 }
 
+/** The role the `Semantics` modifier of this list names, where Compose has one for it. */
+internal fun List<ProtocolModifier>.declaredRole(): Role? =
+    (lastOrNull { it is ProtocolModifier.Semantics } as? ProtocolModifier.Semantics)?.role?.toRole()
+
 /** The checked field of the state word: unset, off, on or mixed. */
 private fun Int.checkedField(): ToggleableState? = when ((this shr CHECKED_SHIFT) and FIELD_MASK) {
     1 -> ToggleableState.Off
