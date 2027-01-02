@@ -503,18 +503,22 @@ internal object DrawnControlWidgets : ControlWidgets {
         val indicator = color ?: style.indicator
         val track = trackColor ?: style.track
         val thickness = ringThickness(style.thickness, diameter)
-        val sweep by rememberInfiniteTransition(label = "progress").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(style.periodMillis, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "sweep",
-        )
-        // An indeterminate indicator is the only one that animates. A determinate one reads
-        // the value it was given and stays there.
-        val phase = if (determinate) 0f else sweep
+        // An indeterminate indicator is the only one that animates, so it is the only one that
+        // has a transition: one asks for every frame for as long as it is composed. The phase is
+        // read where it is drawn, so a frame of it draws and composes nothing.
+        val phase = if (determinate) {
+            null
+        } else {
+            rememberInfiniteTransition(label = "progress").animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(style.periodMillis, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "sweep",
+            )
+        }
         val cap = if (style.rounded) StrokeCap.Round else StrokeCap.Butt
 
         if (circular) {
@@ -536,8 +540,8 @@ internal object DrawnControlWidgets : ControlWidgets {
                         color = indicator,
                         // A determinate ring starts at twelve o'clock; an indeterminate one
                         // chases its own tail from wherever the sweep has reached.
-                        startAngle = if (determinate) QUARTER_TURN_BACK else phase * FULL_TURN,
-                        sweepAngle = if (determinate) value * FULL_TURN else INDETERMINATE_ARC,
+                        startAngle = if (phase == null) QUARTER_TURN_BACK else phase.value * FULL_TURN,
+                        sweepAngle = if (phase == null) value * FULL_TURN else INDETERMINATE_ARC,
                         useCenter = false,
                         topLeft = Offset(inset, inset),
                         size = box,
@@ -559,16 +563,16 @@ internal object DrawnControlWidgets : ControlWidgets {
                         CornerRadius.Zero
                     }
                     drawRoundRect(color = track, cornerRadius = radius)
-                    val width = if (determinate) {
+                    val width = if (phase == null) {
                         size.width * value
                     } else {
                         size.width * INDETERMINATE_BAR
                     }
-                    val left = if (determinate) {
+                    val left = if (phase == null) {
                         0f
                     } else {
                         // The bar travels off one end and back on at the other.
-                        (size.width + width) * phase - width
+                        (size.width + width) * phase.value - width
                     }
                     drawRoundRect(
                         color = indicator,
