@@ -6,6 +6,10 @@
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
 
+### Compose fork moved to 1.13.0-rc01-ext.3
+
+The renderer now builds with the Compose fork's `1.13.0-rc01-ext.3` release (`3bf0a85`). The Compose sources and the windows are the ones of the pin before it; the fork's design system libraries are new, and the renderer does not use them yet. The version is published to local Maven repositories only, so a build of the renderer publishes it there first, as before.
+
 ### A macOS window shows its bar's title, and is listed by it
 
 A macOS window left the title of its `TopAppBar` to the system's title bar, which draws none, so the title appeared nowhere. The bar draws it now, as on every other platform. A window the application gave no title is called by the title of the bar its content opens with, in Mission Control, the window menu and the taskbar, and follows it when it changes (#1412).
@@ -34,13 +38,13 @@ In the default title bar the three buttons were drawn 6 dp below the top edge, s
 
 Text from a soft keyboard or an input method could move the caret below the visible lines and leave the view behind. The view now follows it, as it follows a key (#1414).
 
-### Compose fork moved to 1.13.0-rc01-ext.3
-
-The renderer now builds with the Compose fork's `1.13.0-rc01-ext.3` release (`3bf0a85`). The Compose sources and the windows are the ones of the pin before it; the fork's design system libraries are new, and the renderer does not use them yet. The version is published to local Maven repositories only, so a build of the renderer publishes it there first, as before.
-
 ### A turned, scaled or rounded node hears where it is drawn
 
 A node with a transform took its hover fade, its larger touch area, its focus and its place for assistive technology from the box it was laid out in, not the one it is drawn in. The corner a rounded node cuts away no longer hears the pointer, and a node larger than its parent hears over all of itself (#1406).
+
+### A tooltip stands beside what it explains
+
+The label of a `Tooltip` was drawn inside its child. Over a small button it took the pointer, which ended the hover, and it flickered. It opens below the child now, or above when there is no room below (#1424).
 
 ### A node moved by an offset is pressed and hovered where it is drawn
 
