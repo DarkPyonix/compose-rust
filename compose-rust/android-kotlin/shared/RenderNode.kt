@@ -444,7 +444,8 @@ fun RenderNode(
                 containerShape = if (clickHandler != null) node.pressedShape(theme) else null,
                 pressColor = node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: theme.color(ColorRole.OnSurface),
                 allowPress = node.widget != WidgetKind.TextField,
-                allowPadding = node.widget != WidgetKind.TextField,
+                // A sheet puts its padding round its content, below its handle.
+                allowPadding = node.widget != WidgetKind.TextField && node.widget != WidgetKind.Sheet,
                 pointerEvents = pointerEvents,
                 motionFinished = motionFinished,
                 roundWidthUp = roundWidthUp,
