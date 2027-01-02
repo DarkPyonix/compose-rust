@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A node that comes or goes no longer composes the whole window again
+
+Every drawn node read the table of all nodes as one state, so each node created or removed, a lazy list's rows while it scrolls included, composed all of them again. Only the parent it came to or went from does now. A column or row whose children carry no weight also stopped reading everything below it.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).

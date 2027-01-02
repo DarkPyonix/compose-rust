@@ -499,7 +499,24 @@ internal class IntIdSet {
 internal const val MEDIA_ASSET_LIMIT_BYTES = 16 * 1024 * 1024
 
 class NodeTable {
-    private val nodes = mutableStateMapOf<Int, Node>()
+    /**
+     * The nodes by id, and no snapshot state: reading one entry of a snapshot map is a read
+     * of all of it, so every composed node would compose again whenever any node came or went.
+     * What a composition has to be told is told elsewhere: that a node stands in the tree by
+     * its parent's `children` or [rootChildren], that an id means another node by
+     * [idsReused], and that a node named by its id came or went by [namedRevision].
+     */
+    private val nodes = HashMap<Int, Node>()
+
+    /** Counts the times an id began to stand for another node. [node] reads it. */
+    private val idsReused = mutableIntStateOf(0)
+
+    /** The highest id created since the tree was last thrown away. The Host counts up. */
+    private var highestId = ROOT_ID
+
+    /** The ids [namedNode] was asked for, and a count of how often one of them came or went. */
+    private val named = IntIdSet()
+    private val namedRevision = mutableIntStateOf(0)
 
     /** The ids of [nodes] again, for [holds]. */
     private val nodeIds = IntIdSet()
@@ -843,7 +860,7 @@ class NodeTable {
      */
     fun zoomLevelFor(windowId: Int): Int? {
         if (windowId == ROOT_ID) return window?.zoomLevel
-        val level = (nodes[windowId]?.props?.get(PropertyKind.WindowZoomLevel) as? PropertyValue.Integer)?.value
+        val level = (node(windowId)?.props?.get(PropertyKind.WindowZoomLevel) as? PropertyValue.Integer)?.value
         return level?.toInt()?.coerceIn(-8, 8)
     }
 
@@ -883,7 +900,21 @@ class NodeTable {
     /** Top-level nodes, in creation order until the Host parents them. */
     val roots: List<Int> get() = rootChildren
 
-    fun node(id: Int): Node? = nodes[id]
+    /**
+     * The node with [id]. A composition that reads it is told when the id stands for another
+     * node, and not when other nodes come and go. It gets the id from a list of children,
+     * which is state; for an id from anywhere else there is [namedNode].
+     */
+    fun node(id: Int): Node? = idsReused.intValue.let { nodes[id] }
+
+    /**
+     * The node with [id], for a composition that was given the id by a property. Such a node
+     * may be created after it is named, and the composition is told then.
+     */
+    internal fun namedNode(id: Int): Node? {
+        named.add(id)
+        return namedRevision.intValue.let { node(id) }
+    }
 
     /**
      * Whether [id] is a node of the tree now. Asked for every event sent to the Host, so it
@@ -979,6 +1010,9 @@ class NodeTable {
         animations.clear()
         scrolls.clear()
         nodes.clear()
+        // The ids start over, and the same children under the same id are other nodes now.
+        idsReused.intValue++
+        highestId = ROOT_ID
         // The documents outlive their editors: the Host shows them again from what it holds.
         for (node in codeNodeList) node.code?.let(documentHistories::remove)
         nodeIds.clear()
@@ -1914,6 +1948,10 @@ class NodeTable {
         }
         val created = Node(mutation.nodeId, mutation.widget)
         nodes[mutation.nodeId] = created
+        // A removed node's id can be given out again, in the same batch too, where the list of
+        // children may end as it began.
+        if (mutation.nodeId <= highestId) idsReused.intValue++ else highestId = mutation.nodeId
+        if (named.contains(mutation.nodeId)) namedRevision.intValue++
         nodeIds.add(mutation.nodeId)
         if (created.code != null) {
             codeNodes[mutation.nodeId] = created
@@ -2259,6 +2297,10 @@ class NodeTable {
     private fun removeSubtree(nodeId: Int) {
         val node = nodes.remove(nodeId) ?: return
         nodeIds.remove(nodeId)
+        if (named.contains(nodeId)) {
+            named.remove(nodeId)
+            namedRevision.intValue++
+        }
         node.removed = true
         if (codeNodes.remove(nodeId) != null) {
             codeNodeList.remove(node)
