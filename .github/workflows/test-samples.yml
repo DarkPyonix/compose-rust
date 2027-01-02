@@ -684,7 +684,7 @@ jobs:
           # Ubuntu 24.04 stops unprivileged user namespaces through AppArmor, and
           # bubblewrap, which builds every sandbox, needs them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apt-get install -y --no-install-recommends flatpak elfutils dbus-daemon patchelf
+          sudo apt-get install -y --no-install-recommends flatpak elfutils dbus-daemon
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak --user install --noninteractive flathub org.flatpak.Builder \
             "org.freedesktop.Platform//$FLATPAK_RUNTIME" "org.freedesktop.Sdk//$FLATPAK_RUNTIME"

@@ -7,10 +7,9 @@
 //!   archive, with every crate vendored by `flatpak-cargo-generator` (the build has no
 //!   network). This is what Flathub expects of an open source application.
 //! - **Prebuilt.** An archive of the built program, fetched by URL and checked by SHA-256.
-//!   This is the path for the renderer: it is compiled by GraalVM native-image, which no
-//!   Flathub SDK extension provides, so it arrives as a release artifact either way.
+//!   This is the path for an application whose release is already built.
 //!
-//! The window is AWT's on X11, so the sandbox gets an X11 socket, shared IPC (X11's
+//! The window is on X11, so the sandbox gets an X11 socket, shared IPC (X11's
 //! shared memory transport needs it, and without it every frame is copied through the
 //! socket) and the GPU. Wayland sessions reach it through XWayland. A Wayland socket with
 //! X11 only as a fallback is for a renderer that speaks Wayland itself, which this one
@@ -99,8 +98,8 @@ pub fn icon_source_path(meta: &AppMetadata, icon: &Icon) -> String {
 
 /// The manifest, as JSON: the fork's `flatpak-manifest.json.in` filled from `meta`, then
 /// what the template does not have. The payload's sources and commands, the build options,
-/// the window's socket and the application's permissions, the icons and the patchelf
-/// module are added around what the template holds, keeping its order.
+/// the window's socket, the application's permissions and the icons are added around what the
+/// template holds, keeping its order.
 pub fn manifest(meta: &AppMetadata, options: &FlatpakOptions) -> String {
     manifest_with(templates::FLATPAK, meta, options)
 }
@@ -140,12 +139,6 @@ pub fn manifest_with(template: &str, meta: &AppMetadata, options: &FlatpakOption
                 payload_sources.push(archive_source(archive, Some("payload")));
             }
             after_mkdir.push(format!("cp -a payload/. {lib}/"));
-            // A release archive whose executable was built without an rpath only finds the
-            // renderer beside it when told to look there.
-            after_mkdir.push(format!(
-                "readelf -d {lib}/{exec} | grep -qE '\\((RPATH|RUNPATH)\\)' || patchelf --set-rpath '$ORIGIN:$ORIGIN/lib' {lib}/{exec}",
-                exec = meta.exec
-            ));
         }
         Payload::FromSource {
             source,
@@ -195,29 +188,10 @@ pub fn manifest_with(template: &str, meta: &AppMetadata, options: &FlatpakOption
             }
             before_mkdir.push("cargo --offline fetch --manifest-path Cargo.toml --verbose".into());
             before_mkdir.push(build);
-            if !renderer.is_empty() {
-                // The renderer keeps its own `lib` directory beside the executable. AWT
-                // looks for its companions in the parent of the renderer's directory plus
-                // `lib`, so the files flattened beside the executable are not found.
-                after_mkdir.push(format!(
-                    "mkdir -p {lib}/lib && if [ -d renderer/lib ]; then cp -a renderer/lib/. {lib}/lib/; else cp -a renderer/. {lib}/lib/; fi"
-                ));
-            }
             after_mkdir.push(format!(
                 "install -m755 target/release/{bin} {lib}/{}",
                 meta.exec
             ));
-            if !renderer.is_empty() {
-                // The build records where the renderer was inside the build sandbox. Point
-                // the executable at the copy installed beside it instead.
-                after_mkdir.push(format!(
-                    "recorded=\"$(readelf -d {lib}/{exec} | sed -n 's/.*(NEEDED).*\\[\\(.*libcompose_rust_renderer.so\\)\\]/\\1/p')\"; \
-                     if [ -n \"$recorded\" ] && [ \"$recorded\" != \"${{recorded##*/}}\" ]; then \
-                     patchelf --replace-needed \"$recorded\" \"${{recorded##*/}}\" {lib}/{exec}; fi; \
-                     patchelf --set-rpath '$ORIGIN/lib' {lib}/{exec}",
-                    exec = meta.exec
-                ));
-            }
         }
     }
 
@@ -252,10 +226,6 @@ pub fn manifest_with(template: &str, meta: &AppMetadata, options: &FlatpakOption
     merged.extend(rest);
     *finish = Json::Array(merged);
 
-    let needs_patchelf = match &options.payload {
-        Payload::Prebuilt { .. } => true,
-        Payload::FromSource { renderer, .. } => !renderer.is_empty(),
-    };
     {
         let Json::Array(modules) = field(&mut top, "modules") else {
             panic!("the Flatpak template's modules is not an array")
@@ -289,9 +259,6 @@ pub fn manifest_with(template: &str, meta: &AppMetadata, options: &FlatpakOption
                 .unwrap_or(app.len());
             app.insert(at, ("build-options".into(), Json::Object(build_options)));
         }
-        if needs_patchelf {
-            modules.insert(0, patchelf_module());
-        }
     }
     if !top_extra.is_empty() {
         let at = top
@@ -312,32 +279,6 @@ fn field<'a>(object: &'a mut [(String, Json)], key: &str) -> &'a mut Json {
         .find(|(k, _)| k == key)
         .map(|(_, value)| value)
         .unwrap_or_else(|| panic!("the Flatpak template has no {key:?}"))
-}
-
-/// The SDK has `readelf` but not `patchelf`, so a build that has to rewrite the
-/// executable's library names builds it first. `cleanup` keeps it out of the application.
-pub const PATCHELF_URL: &str =
-    "https://github.com/NixOS/patchelf/releases/download/0.19.1/patchelf-0.19.1.tar.gz";
-pub const PATCHELF_SHA256: &str =
-    "491108728f120ce05b539934b41a750235031a6df8abc6b47e57aff7de15094d";
-
-fn patchelf_module() -> Json {
-    Json::Object(vec![
-        ("name".to_owned(), Json::str("patchelf")),
-        ("buildsystem".to_owned(), Json::str("autotools")),
-        ("cleanup".to_owned(), Json::Array(vec![Json::str("*")])),
-        (
-            "sources".to_owned(),
-            Json::Array(vec![archive_source(
-                &SourceRef::Url {
-                    url: PATCHELF_URL.to_owned(),
-                    sha256: PATCHELF_SHA256.to_owned(),
-                    arch: None,
-                },
-                None,
-            )]),
-        ),
-    ])
 }
 
 fn render_manifest(top: Vec<(String, Json)>) -> String {

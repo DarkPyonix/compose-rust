@@ -55,9 +55,8 @@ The `.app` says what `Dioxus.toml` says: `[bundle] category` and `copyright` (or
 outside the bundle and the system stops the run, because that library is not on the reader's
 Mac.
 
-Before vpk, the script signs the code inside the bundle innermost first, because
-`codesign --deep` does not reach a renderer library under `Contents/Frameworks/lib`. After
-vpk, it unpacks the portable `.zip`, checks it with `codesign --verify --deep --strict`,
+Before vpk, the script signs the programs beside the main one first, because `codesign`
+refuses the main executable while other code in the bundle is unsigned. After vpk, it unpacks the portable `.zip`, checks it with `codesign --verify --deep --strict`,
 and puts that same `.app` in the `.dmg` with `If macOS will not open the app.txt`.
 
 An ad hoc signature names no developer, so Gatekeeper asks the person once before the first

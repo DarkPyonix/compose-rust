@@ -10,7 +10,7 @@
 #
 # Options:
 #   --dioxus-toml, --overlay, --version, --date, --exec, --icon   as packager-linux takes them
-#   --payload <dir|file>    the executable, or the directory holding it and its renderer
+#   --payload <dir|file>    the executable, or the directory holding it
 #   --sign-key <key id>     sign with this gpg key
 #   --out-dir <dir>
 #

@@ -194,7 +194,7 @@ jobs:
         run: |
           bash .github/scripts/apt-update.sh
           sudo apt-get install -y --no-install-recommends \
-            desktop-file-utils appstream gnupg fuse3 libfuse2t64 patchelf \
+            desktop-file-utils appstream gnupg fuse3 libfuse2t64 \
             xvfb xauth imagemagick libgl1 libegl1 libgl1-mesa-dri fontconfig \
             libxtst6 libxi6 libxrender1 libxext6 libxrandr2 fonts-dejavu-core
           rustup toolchain install stable --profile minimal && rustup default stable
@@ -305,7 +305,7 @@ jobs:
           bash .github/scripts/apt-update.sh
           # No flatpak-builder from apt: it is too old for the options Flathub requires.
           # Flathub's own builder is installed below as the org.flatpak.Builder Flatpak.
-          sudo apt-get install -y --no-install-recommends flatpak elfutils dbus-daemon patchelf xvfb xauth imagemagick \
+          sudo apt-get install -y --no-install-recommends flatpak elfutils dbus-daemon xvfb xauth imagemagick \
             build-essential pkg-config libx11-dev libxext-dev libgl1-mesa-dev libegl-dev libfontconfig1-dev libfreetype-dev
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak --user remote-ls flathub --runtime --columns=ref | grep -E '^runtime/org\.freedesktop\.Platform/x86_64/[0-9.]+$' || true
@@ -315,8 +315,6 @@ jobs:
           # Inside the builder's sandbox the user installation is not where the builder looks, so
           # it asked flathub for the SDK that is already installed and was refused.
           echo "FLATPAK_BUILDER=flatpak run --filesystem=$HOME/.local/share/flatpak --env=FLATPAK_USER_DIR=$HOME/.local/share/flatpak --command=flatpak-builder org.flatpak.Builder" >> "$GITHUB_ENV"
-          echo "== what the SDK has for rewriting an executable's library names"
-          flatpak run --user --command=sh "org.freedesktop.Sdk//$FLATPAK_RUNTIME" -c 'command -v patchelf readelf || true'
           rustup toolchain install stable --profile minimal && rustup default stable
           cargo build --release -p packager-linux
           echo "PACKAGER_LINUX=$PWD/target/release/packager-linux" >> "$GITHUB_ENV"

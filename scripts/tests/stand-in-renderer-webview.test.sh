@@ -14,6 +14,8 @@ failures=0
 check() { if [[ $1 -eq 0 ]]; then echo "ok   - $2"; else echo "FAIL - $2"; failures=$((failures + 1)); fi; }
 
 bash "$script" "$scratch/plain" >/dev/null 2>&1; check $? "a stand-in builds"
+nm "$scratch/plain/lib/libcompose_rust_renderer.a" 2>/dev/null | grep -qE ' T _?compose_rust_renderer_run$'
+check $? "it is the static archive a build links, with the entry point in it"
 [[ ! -e "$scratch/plain/renderer.features" ]]; check $? "a stand-in claims no web content"
 
 bash "$script" --webview "$scratch/web" >/dev/null 2>&1; check $? "a stand-in with web content builds"

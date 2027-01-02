@@ -3,20 +3,16 @@
 # compose-rust's build script finding the renderer for it.
 #
 # This is the case the rest of the test suite could not reach. Every sample in this
-# repository used to carry a build script that repeated the library's rpath, so the
-# samples passed while an application that merely depends on the crate linked cleanly and
-# then died at start up with
-#
-#     Library not loaded: @rpath/libcompose_rust_renderer.dylib, no LC_RPATH's found
-#
+# repository used to carry a build script of its own, so the samples passed while an
+# application that merely depends on the crate linked cleanly and then died at start up,
 # because Cargo does not pass a dependency's link arguments on to the binary that uses it.
 # compose-rust/tests/fixtures/consumer/ is that application, and it has no build script.
 #
 # Why this is a shell script and not a cargo test. It has to run cargo, and a cargo test
 # that runs cargo either shares the outer target directory, where it blocks on the build
 # lock the test run itself is holding, or uses its own and rebuilds the whole dependency
-# tree inside a test. What it then asserts on is the load commands of a linked executable,
-# read with the host's own tools (otool, readelf), which is a shell job either way. CI runs
+# tree inside a test. What it then asserts on is read out of a linked executable with the
+# host's own tools (otool, readelf, nm), which is a shell job either way. CI runs
 # every scripts/tests/*.test.sh, so this runs with the rest of them.
 
 set -euo pipefail
@@ -34,10 +30,9 @@ fail() {
 case "$(uname -s)" in
     Darwin|Linux) ;;
     *)
-        # Windows finds a DLL on the loader's search path, which no name inside the file
-        # can affect, so the thing this checks does not exist there. The build script
-        # prints what an application has to do instead.
-        echo "skip  $(uname -s) resolves libraries through the loader's search path"
+        # The tools this reads the executable with are not there.
+        # scripts/check-windows-consumer.sh checks the same crate on Windows.
+        echo "skip  $(uname -s) has no otool or readelf"
         exit 0
         ;;
 esac
@@ -67,7 +62,7 @@ echo "== building a crate that depends on compose-rust and nothing else"
 # about: the schema moved since the release, so the build script refuses the release's
 # renderer, or the version moved ahead of a release that does not exist yet. Either stays
 # true on every branch until the next release, and no branch can fix it. What this test
-# checks is how the binary finds its renderer, and a library with the renderer's name and
+# checks is that the binary has its renderer, and an archive with the renderer's name and
 # this checkout's schema answers that just as well. So in those two cases, and only those,
 # stand-in-renderer.sh builds one and the test links it and says so. Every other failure
 # to find a renderer is a failure.
@@ -88,125 +83,29 @@ cargo test --manifest-path "$fixture/Cargo.toml" --quiet ||
 binary="$target/debug/consumer"
 [[ -x "$binary" ]] || fail "the build produced no $binary"
 
-library_name() {
-    [[ "$(uname -s)" == "Darwin" ]] && echo libcompose_rust_renderer.dylib \
-                                    || echo libcompose_rust_renderer.so
-}
+# The renderer is inside the executable: its entry point is defined there, or nothing would
+# draw.
+symbols="$(nm "$binary" 2>/dev/null || true)"
+grep -qE ' T _?compose_rust_renderer_run$' <<< "$symbols" ||
+    fail "the binary has no renderer inside it" "Without one nothing would draw."
 
-# The recorded dependency has to be an absolute path to a file that is really there. That
-# is the whole mechanism: with no rpath to resolve against, a relative or bare name has
-# nowhere to be looked up.
-recorded_renderer() {
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        otool -L "$binary" | awk '{ print $1 }'
-    else
-        readelf -d "$binary" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'
-    fi | grep "$(library_name)$" || true
-}
-
-rpath_count() {
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        otool -l "$binary" | grep -c LC_RPATH || true
-    else
-        readelf -d "$binary" | grep -cE '\((RPATH|RUNPATH)\)' || true
-    fi
-}
-
-renderer="$(recorded_renderer)"
-if [[ -z "$renderer" ]]; then
-    # No shared renderer named: on macOS and Linux the release ships the static archive, and
-    # then the renderer is inside the executable. That has to be really so, or nothing would
-    # draw: its entry point is defined in the binary itself.
-    symbols="$(nm "$binary" 2>/dev/null || true)"
-    grep -qE ' T _?compose_rust_renderer_run$' <<< "$symbols" ||
-        fail "the binary records no dependency on $(library_name) and has no renderer inside it" \
-            "Without one of the two nothing would draw."
-    count="$(rpath_count)"
-    [[ "$count" == "0" ]] || fail "the binary carries $count rpath entries" \
-        "It has the renderer inside it, so a search path can only point at something it does not need."
-    echo "== starting it"
-    "$binary" >/dev/null
-    echo "ok    a crate depending only on compose-rust builds, has the renderer inside it, and starts"
-    echo "      .github/scripts/check-single-executable.sh checks such an executable runs alone"
-    exit 0
+# So it names no renderer library to load, and carries no search path to find one on.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    loaded="$(otool -L "$binary")"
+    rpaths="$(otool -l "$binary" | grep -c LC_RPATH || true)"
+else
+    loaded="$(readelf -d "$binary")"
+    rpaths="$(grep -cE '\((RPATH|RUNPATH)\)' <<< "$loaded" || true)"
 fi
-
-[[ "$renderer" == /* ]] || fail "the binary looks for the renderer as '$renderer'" \
-    "That is not an absolute path, so the loader has to search for it, and an application" \
-    "that only depends on this crate has no search path to find it on."
-
-[[ -f "$renderer" ]] || fail "the binary looks for a renderer that is not there" \
-    "$renderer"
-
-count="$(rpath_count)"
-[[ "$count" == "0" ]] || fail "the binary carries $count rpath entries" \
-    "It must load the renderer without one, because that is all a consumer's binary gets." \
-    "An rpath here means something put it there and the absolute name is not being tested."
-
-exported_host_symbols() {
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        nm -gU "$binary"
-    else
-        nm -D --defined-only "$binary"
-    fi | grep -cE ' _?compose_rust_host_(init|dispatch_event|render_frame|release_batch|shutdown)$' || true
-}
-
-# The renderer finds the Host's entry points by name in the executable, which only works
-# if the executable exports them. That is decided here, at link time, whatever renderer
-# was linked, so it is read off the binary rather than left to a window to discover.
-exported="$(exported_host_symbols)"
-[[ "$exported" == "5" ]] || fail "the binary exports $exported of the Host's 5 entry points" \
-    "The renderer looks them up by name in the executable, so a missing one is a window" \
-    "that opens and stays empty."
+! grep -q libcompose_rust_renderer <<< "$loaded" ||
+    fail "the binary loads a renderer library" \
+        "An application is one executable, and a library beside the build is not on anyone" \
+        "else's machine."
+[[ "$rpaths" == "0" ]] || fail "the binary carries $rpaths rpath entries" \
+    "It has the renderer inside it, so a search path can only point at something it does not need."
 
 echo "== starting it"
-# Not --launch: this opens no window. By the time main runs, the loader has already found
-# the renderer and mapped it, which is what used to fail, and the exports it calls back
-# into were checked above.
+# Not --launch: this opens no window.
 "$binary" >/dev/null
-
-echo "ok    a crate depending only on compose-rust builds, has no rpath, and starts"
-echo "      renderer: $renderer"
-
-# ------------------------------------------------------------------------------------
-# And the other half: what the absolute path above must not do is ship.
-# ------------------------------------------------------------------------------------
-#
-# The path the executable records is a fact about the machine that built it. An
-# application that ships has to carry its own renderer and point at it relatively, or it
-# looks for a directory the person running it does not have and carries the build
-# machine's home directory into the release. scripts/bundle-renderer.sh is the step that
-# does that, and this is the check that it really did.
-
-if [[ "$(uname -s)" == "Linux" ]] && ! command -v patchelf >/dev/null; then
-    echo "skip  bundling: patchelf is not installed, and rewriting an ELF DT_NEEDED needs it"
-    exit 0
-fi
-
-stage="$target/bundled"
-rm -rf "$stage"
-mkdir -p "$stage/lib"
-cp "$binary" "$stage/app"
-cp -R "$(dirname "$renderer")/." "$stage/lib/"
-
-echo "== bundling it, the way an application that ships would"
-"$repo_root/scripts/bundle-renderer.sh" "$stage/app" lib
-
-bundled_renderer() {
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        otool -L "$stage/app" | awk '{ print $1 }'
-    else
-        readelf -d "$stage/app" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'
-    fi | grep "$(library_name)$"
-}
-
-bundled="$(bundled_renderer)"
-[[ "$bundled" != /* ]] || fail "the bundled application still looks in $bundled" \
-    "That is a path on the machine that built it, so it would not be there for anyone else."
-
-# From a directory that has nothing to do with the build, so the only renderer it can
-# possibly be finding is the one inside it.
-( cd "$stage" && ./app >/dev/null )
-
-echo "ok    a bundled application carries its own renderer and no build machine path"
-echo "      renderer: $bundled"
+echo "ok    a crate depending only on compose-rust builds, has the renderer inside it, and starts"
+echo "      .github/scripts/check-single-executable.sh checks such an executable runs alone"

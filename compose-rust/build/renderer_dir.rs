@@ -14,10 +14,6 @@ pub mod sha256 {
     include!("sha256.rs");
 }
 
-pub mod elf {
-    include!("elf.rs");
-}
-
 use sha256::{checksum_from_sha256_file, sha256_file};
 use std::path::{Path, PathBuf};
 
@@ -54,90 +50,31 @@ pub const SCHEMA_RELEASE_TAG: &str = "renderer-dev";
 /// missing", and the two have completely different answers.
 pub const PUBLISHED_TARGETS: &[&str] = &["macos-aarch64", "windows-x64", "linux-x64", "linux-arm64"];
 
-/// What a renderer distribution carries: the renderer as a static archive, or as a shared
-/// library.
+/// The static archive every distribution of the Renderer holds. It is Kotlin/Native, with
+/// Compose, Skia and ICU inside it, and it is linked into the application, so the application
+/// is one executable that needs nothing but the system's own libraries. Kotlin/Native names
+/// the file the same way on every platform it builds one for.
 ///
-/// The archive is what the release ships for macOS and Linux. It is Kotlin/Native, with
-/// Compose, Skia and ICU inside it, and it is linked into the application, so the
-/// application is one executable that needs nothing but the system's own libraries. The
-/// shared library is the GraalVM native image, which a checkout can still build for macOS
-/// and Linux. Windows has no shared renderer: its distribution is the static kit that
-/// `build-windows.sh` writes (the archive with `native/`, `gcc/` and `skiko/` beside it).
+/// On Windows the distribution is the kit `build-windows.sh` writes: the archive with
+/// `native/`, `gcc/` and `skiko/` beside it.
+pub const RENDERER_ARCHIVE: &str = "libcompose_rust_renderer.a";
+
+/// The directory holding the renderer's archive in `dir`.
 ///
-/// Which one a distribution is, is read from what is in it rather than from the platform.
-/// That is what lets a crate version whose release still carries shared libraries go on
-/// building, and what lets a platform move to the archive by publishing one, with nothing
-/// here to change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RendererKind {
-    /// `libcompose_rust_renderer.a`, linked into the executable.
-    Static,
-    /// The platform's shared library, loaded beside the executable.
-    Shared,
-}
-
-/// The release publishes these targets as a static archive. The others are a shared
-/// library for now; the build script says which in its messages, and links whichever
-/// the distribution holds.
-pub const STATIC_TARGETS: &[&str] = &["macos-aarch64", "windows-x64", "linux-x64", "linux-arm64"];
-
-/// The static archive a distribution of the Renderer contains when it is one. Kotlin/Native
-/// names it the same way on every platform it builds one for.
-pub fn renderer_static_file(_target_os: &str) -> &'static str {
-    "libcompose_rust_renderer.a"
-}
-
-/// The file a distribution of the given kind holds the renderer in.
-pub fn renderer_file(target_os: &str, kind: RendererKind) -> &'static str {
-    match kind {
-        RendererKind::Static => renderer_static_file(target_os),
-        RendererKind::Shared => renderer_lib_file(target_os),
-    }
-}
-
-/// The renderer in `dir`, and which kind it is.
-///
-/// Either the directory itself holds it, or its `lib` or `bin` subdirectory does, because
-/// both an unpacked artifact and the directory holding the file are natural things to point
-/// at. The archive wins where a directory somehow holds both, because it is what makes the
-/// application one file.
-pub fn find_renderer_in(dir: &Path, target_os: &str) -> Option<(PathBuf, RendererKind)> {
+/// Either the directory itself holds it, or its `lib` subdirectory does, because both an
+/// unpacked artifact and the directory a renderer build wrote are natural things to point at.
+pub fn find_renderer_in(dir: &Path, target_os: &str) -> Option<PathBuf> {
     // The Windows kit is the directory itself: the archive sits at its root with the MSVC
-    // bridge libraries beside it, and linking needs all of them, so a `lib/` or `bin/`
-    // holding only an archive is not a kit. There is no Windows DLL to find.
-    if target_os == "windows" {
-        let file = renderer_static_file(target_os);
-        return dir
-            .join(file)
-            .is_file()
-            .then(|| (dir.to_path_buf(), RendererKind::Static));
-    }
-    for kind in [RendererKind::Static, RendererKind::Shared] {
-        let file = renderer_file(target_os, kind);
-        for candidate in [dir.join("lib"), dir.join("bin"), dir.to_path_buf()] {
-            if candidate.join(file).is_file() {
-                return Some((candidate, kind));
-            }
-        }
-    }
-    None
-}
-
-/// The shared library a distribution of the Renderer contains when it is one, whatever
-/// else travels alongside it. The name follows the platform's own convention, which is
-/// what its loader will look for.
-pub fn renderer_lib_file(target_os: &str) -> &'static str {
-    match target_os {
-        "macos" => "libcompose_rust_renderer.dylib",
-        _ => "libcompose_rust_renderer.so",
-    }
-}
-
-/// Where a platform's build script puts the renderer inside the distribution.
-///
-/// Every shared library goes in `lib`. Windows has none: its renderer is the static kit.
-pub fn renderer_lib_subdir(_target_os: &str) -> &'static str {
-    "lib"
+    // bridge libraries beside it, and linking needs all of them, so a `lib/` holding only an
+    // archive is not a kit.
+    let candidates = if target_os == "windows" {
+        vec![dir.to_path_buf()]
+    } else {
+        vec![dir.join("lib"), dir.to_path_buf()]
+    };
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.join(RENDERER_ARCHIVE).is_file())
 }
 
 /// One line holding the crate version the artifact was built for. The release packaging
@@ -399,8 +336,6 @@ pub fn download_dir(cache_root: &Path) -> PathBuf {
 pub struct Renderer {
     /// The directory to add to the link search path.
     pub lib_dir: PathBuf,
-    /// Whether that directory holds the static archive or the shared library.
-    pub kind: RendererKind,
     /// The version recorded in the artifact, when it carries one.
     pub artifact_version: Option<String>,
     /// What answered: used for the one line the build prints about where its renderer
@@ -490,20 +425,17 @@ pub struct Request<'a> {
 ///    from another schema or `renderer/` tree than this crate's, the renderer published for
 ///    this crate's schema and tree ([`SCHEMA_RELEASE_TAG`]) is fetched the same way. When
 ///    neither matches, the build stops and says what each one was built from.
-///
-/// Each place may hold either kind of renderer (see [`RendererKind`]); what is found there
-/// is what is linked.
 pub fn acquire_renderer(request: &Request) -> Result<Renderer, String> {
     if let Some(dir) = request.env_dir {
-        let Some((lib_dir, kind)) = find_renderer_in(dir, request.target_os) else {
-            return Err(missing_from_env_message(dir, request.target_os));
+        let Some(lib_dir) = find_renderer_in(dir, request.target_os) else {
+            return Err(missing_from_env_message(dir));
         };
-        return finish(lib_dir, kind, request, RendererSource::Environment);
+        return finish(lib_dir, request, RendererSource::Environment);
     }
 
     for workspace in request.workspace_dirs {
-        if let Some((lib_dir, kind)) = find_renderer_in(workspace, request.target_os) {
-            return finish(lib_dir, kind, request, RendererSource::Workspace);
+        if let Some(lib_dir) = find_renderer_in(workspace, request.target_os) {
+            return finish(lib_dir, request, RendererSource::Workspace);
         }
     }
 
@@ -524,8 +456,8 @@ pub fn acquire_renderer(request: &Request) -> Result<Renderer, String> {
 /// anything else up by.
 fn acquire_by_version(request: &Request, cache_root: &Path) -> Result<Renderer, String> {
     let cached = cached_renderer_dir(cache_root, request.crate_version, request.target);
-    if let Some((lib_dir, kind)) = find_renderer_in(&cached, request.target_os) {
-        return finish(lib_dir, kind, request, RendererSource::Cache);
+    if let Some(lib_dir) = find_renderer_in(&cached, request.target_os) {
+        return finish(lib_dir, request, RendererSource::Cache);
     }
 
     if !is_published_target(request.target) {
@@ -553,22 +485,12 @@ fn acquire_by_version(request: &Request, cache_root: &Path) -> Result<Renderer, 
     };
     let tarball = download_dir(cache_root).join(&artifact);
     verify_checksum(&tarball, cache_root)?;
-    unpack(
-        &tarball,
-        &cached,
-        request.target_os,
-        request.crate_version,
-        request.target,
-    )?;
+    unpack(&tarball, &cached)?;
 
-    let Some((lib_dir, kind)) = find_renderer_in(&cached, request.target_os) else {
-        return Err(unexpected_layout_message(
-            &tarball,
-            &cached,
-            request.target_os,
-        ));
+    let Some(lib_dir) = find_renderer_in(&cached, request.target_os) else {
+        return Err(unexpected_layout_message(&tarball, &cached));
     };
-    finish(lib_dir, kind, request, source)
+    finish(lib_dir, request, source)
 }
 
 /// Steps 3 and 4 for a crate that knows its schema hash and `renderer/` tree, which is every
@@ -595,8 +517,8 @@ fn acquire_by_schema(
     // keyed by schema alone, from before the tree was in the key, say no tree and can serve
     // no crate that knows its own, so they are removed.
     remove_schema_only_entries(cache_root);
-    if let Some((lib_dir, kind)) = cached_for_schema(&plan.cache_dir, request.target_os, crate_hash, crate_tree) {
-        return finish(lib_dir, kind, request, RendererSource::Cache);
+    if let Some(lib_dir) = cached_for_schema(&plan.cache_dir, request.target_os, crate_hash, crate_tree) {
+        return finish(lib_dir, request, RendererSource::Cache);
     }
 
     if !is_published_target(request.target) {
@@ -634,7 +556,7 @@ fn acquire_by_schema(
                     let kept = match (hash.as_deref(), tree.as_deref()) {
                         (Some(hash), Some(tree)) if renderer_tree_in_file_names(tree).is_some() => {
                             let other = schema_cached_renderer_dir(cache_root, hash, tree, request.target);
-                            install(&scratch, &other, request.target_os, request.crate_version, request.target).is_ok()
+                            install(&scratch, &other).is_ok()
                         }
                         _ => false,
                     };
@@ -703,7 +625,7 @@ fn cached_for_schema(
     target_os: &str,
     crate_hash: &str,
     crate_tree: &str,
-) -> Option<(PathBuf, RendererKind)> {
+) -> Option<PathBuf> {
     let found = find_renderer_in(dir, target_os)?;
     let same_schema = schema_agreement(read_schema_hash_in(dir).as_deref(), Some(crate_hash)) == SchemaAgreement::Same;
     (same_schema && same_tree(read_renderer_tree_in(dir).as_deref(), crate_tree)).then_some(found)
@@ -758,21 +680,11 @@ fn install_and_finish(
     source: RendererSource,
     schema_release: bool,
 ) -> Result<Renderer, String> {
-    install(
-        scratch,
-        destination,
-        request.target_os,
-        request.crate_version,
-        request.target,
-    )?;
-    let Some((lib_dir, kind)) = find_renderer_in(destination, request.target_os) else {
-        return Err(unexpected_layout_message(
-            tarball,
-            destination,
-            request.target_os,
-        ));
+    install(scratch, destination)?;
+    let Some(lib_dir) = find_renderer_in(destination, request.target_os) else {
+        return Err(unexpected_layout_message(tarball, destination));
     };
-    let mut renderer = finish(lib_dir, kind, request, source)?;
+    let mut renderer = finish(lib_dir, request, source)?;
     renderer.schema_release = schema_release;
     Ok(renderer)
 }
@@ -899,13 +811,7 @@ pub fn sibling_checksum(tarball: &Path) -> PathBuf {
 /// Unpack into a scratch directory and move it into place, so a build that is interrupted
 /// mid-extraction does not leave a half-unpacked directory that the next build reads as a
 /// cache hit.
-fn unpack(
-    tarball: &Path,
-    destination: &Path,
-    target_os: &str,
-    crate_version: &str,
-    target: &str,
-) -> Result<(), String> {
+fn unpack(tarball: &Path, destination: &Path) -> Result<(), String> {
     let parent = destination
         .parent()
         .ok_or_else(|| format!("the renderer cache path {} has no parent", destination.display()))?;
@@ -915,7 +821,7 @@ fn unpack(
         .to_string_lossy()
         .into_owned();
     let scratch = extract(tarball, parent, &label)?;
-    install(&scratch, destination, target_os, crate_version, target)
+    install(&scratch, destination)
 }
 
 /// Extract a tarball into a scratch directory under `parent`, where no build looks for a
@@ -955,38 +861,9 @@ fn extract(tarball: &Path, parent: &Path, label: &str) -> Result<PathBuf, String
     Ok(scratch)
 }
 
-/// Name the renderer in a scratch directory after where it is going, and move it there.
+/// Move a scratch directory to where the renderer in it is going, replacing what was there.
 /// The scratch directory is gone afterwards either way.
-fn install(
-    scratch: &Path,
-    destination: &Path,
-    target_os: &str,
-    crate_version: &str,
-    target: &str,
-) -> Result<(), String> {
-    // While it is still invisible to any other build, and using the name it is about to
-    // have. Doing it after the rename would mean a second build could link the library in
-    // the moment between the two. A static archive has no name to give: it is copied into
-    // whatever links it. A missing renderer is reported properly by the layout check
-    // downstream.
-    if let Some((unpacked_dir, RendererKind::Shared)) = find_renderer_in(scratch, target_os) {
-        let lib_file = renderer_lib_file(target_os);
-        let relative = unpacked_dir
-            .strip_prefix(scratch)
-            .unwrap_or(Path::new(""))
-            .to_path_buf();
-        if let Err(message) = name_after_its_location(
-            &unpacked_dir.join(lib_file),
-            &destination.join(relative).join(lib_file),
-            target_os,
-            crate_version,
-            target,
-        ) {
-            let _ = std::fs::remove_dir_all(scratch);
-            return Err(message);
-        }
-    }
-
+fn install(scratch: &Path, destination: &Path) -> Result<(), String> {
     let Some(parent) = destination.parent() else {
         let _ = std::fs::remove_dir_all(scratch);
         return Err(format!(
@@ -1005,142 +882,14 @@ fn install(
     })
 }
 
-/// Teach the renderer where it lives, so that anything linking it records that location
-/// and can load it.
-///
-/// A library carries the name its dependents will look it up by. The macOS artifact
-/// carries `@rpath/libcompose_rust_renderer.dylib`, and `@rpath` is resolved against the
-/// rpaths of whatever loaded it. An application that merely depends on this crate has
-/// none: Cargo passes a dependency's link search paths and link libraries down to the
-/// final binary, but not its link arguments, and an rpath is a link argument. The
-/// application would link cleanly and then die on startup with the loader unable to find
-/// a library that is sitting right there on disk.
-///
-/// Linux has the same problem in a different shape. The ELF artifact carries no SONAME,
-/// and a library with none that the linker found through `-l` and a search directory is
-/// recorded by its bare file name, which the loader then searches for on a path the
-/// application does not have either. The SONAME is the ELF counterpart of the install
-/// name: whatever it says is what every dependent records. So on both platforms the
-/// library's own name is set to its absolute path.
-///
-/// Pointing the name at the directory the library is in makes the lookup absolute, which
-/// is exactly as specific as it should be: this is where that library is going to stay,
-/// and the renderer finds its own Skia and AWT companions relative to itself, so the
-/// library has to be named after its real home rather than after a copy of it.
-///
-/// `library` is the file to edit and `name` is the path it will answer to, which are the
-/// same path except while an artifact is being unpacked under a scratch name.
-pub fn name_after_its_location(
-    library: &Path,
-    name: &Path,
-    target_os: &str,
-    crate_version: &str,
-    target: &str,
-) -> Result<(), String> {
-    match target_os {
-        "macos" => set_install_name(library, name, crate_version, target),
-        "linux" => set_soname(library, name, crate_version, target),
-        // Windows resolves a DLL through the loader's search path, which no name inside
-        // the file can affect. The build script says what to do about that instead.
-        _ => Ok(()),
-    }
-}
-
-/// The Mach-O side: `LC_ID_DYLIB`.
-fn set_install_name(
-    library: &Path,
-    name: &Path,
-    crate_version: &str,
-    target: &str,
-) -> Result<(), String> {
-    // Every build runs through here, and rewriting a sixty megabyte library on each one
-    // would be a waste of the build's time and would fail outright on a renderer someone
-    // has vendored into a read-only directory but already named correctly.
-    if install_name(library).as_deref() == Some(name.to_string_lossy().as_ref()) {
-        return Ok(());
-    }
-
-    let status = std::process::Command::new("install_name_tool")
-        .arg("-id")
-        .arg(name)
-        .arg(library)
-        .output();
-    match status {
-        Ok(output) if output.status.success() => Ok(()),
-        Ok(output) => Err(install_name_message(
-            name,
-            &String::from_utf8_lossy(&output.stderr),
-            crate_version,
-            target,
-        )),
-        Err(error) => Err(install_name_message(
-            name,
-            &error.to_string(),
-            crate_version,
-            target,
-        )),
-    }
-}
-
-/// The name the library answers to now, or `None` if that could not be read. `None` means
-/// "unknown", so the caller goes ahead and sets the name rather than assuming either way.
-fn install_name(library: &Path) -> Option<String> {
-    // `otool -D` prints the file name, then the install name. A library with no install
-    // name prints only the first line.
-    let output = std::process::Command::new("otool")
-        .arg("-D")
-        .arg(library)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let name = text.lines().nth(1)?.trim();
-    (!name.is_empty()).then(|| name.to_string())
-}
-
-/// The ELF side: `DT_SONAME`, which every linker copies into the `DT_NEEDED` entry of
-/// whatever links the library.
-///
-/// Without one, GNU ld records a library it found by searching the `-L` directories under
-/// its bare file name, and the loader has to search for that. With one that is an absolute
-/// path, the dependent records that path and the loader opens it directly. Whether the
-/// artifact arrives with no SONAME, which is how the renderer is built, or with a bare one,
-/// the result is the same. A library that already answers to the right path is not written
-/// to, as on macOS.
-fn set_soname(library: &Path, name: &Path, crate_version: &str, target: &str) -> Result<(), String> {
-    let Some(text) = name.to_str() else {
-        return Err(soname_message(
-            name,
-            "the path is not UTF-8, and this build only writes UTF-8 names",
-            crate_version,
-            target,
-        ));
-    };
-    elf::set_soname(library, text)
-        .map(|_| ())
-        .map_err(|detail| soname_message(name, &detail, crate_version, target))
-}
-
-/// Check the version the artifact declares, if it declares one, name the library after
-/// where it sits, and package the answer.
-///
-/// The naming happens here rather than only where an artifact is unpacked, so that the
-/// renderer a developer of this repository builds from source is loaded exactly the way
-/// the one a consumer downloads is. Two different loading paths meant the one people use
-/// every day was not the one that was broken.
+/// Check the version the artifact declares, if it declares one, and package the answer.
 fn finish(
     lib_dir: PathBuf,
-    kind: RendererKind,
     request: &Request,
     source: RendererSource,
 ) -> Result<Renderer, String> {
-    // Whatever was found, from here on it is an absolute path. The name written into the
-    // library is the name every application that links it will look it up by, and a
-    // relative one would be resolved against whatever directory that application happens
-    // to be started from. `COMPOSE_RUST_RENDERER_DIR` is often set to a path relative to
-    // the build, which is how this would otherwise happen.
+    // Whatever was found, from here on it is an absolute path: the linker that is given it
+    // runs somewhere other than this build script does.
     let lib_dir = absolute(&lib_dir);
     let artifact_version = read_artifact_version(&lib_dir);
     // The schema is what has to match, and the version file stood in for it before
@@ -1163,22 +912,8 @@ fn finish(
         }
     }
 
-    // Only a shared library is looked up by name when the application starts. An archive
-    // is inside the application by then.
-    if kind == RendererKind::Shared {
-        let library = lib_dir.join(renderer_lib_file(request.target_os));
-        name_after_its_location(
-            &library,
-            &library,
-            request.target_os,
-            request.crate_version,
-            request.target,
-        )?;
-    }
-
     Ok(Renderer {
         lib_dir,
-        kind,
         artifact_version,
         source,
         schema_release: false,
@@ -1187,23 +922,20 @@ fn finish(
 
 /// The same directory, spelled absolutely.
 ///
-/// The name written into the library is the name every application that links it will
-/// look it up by, so it has to mean the same thing from any working directory.
-/// `COMPOSE_RUST_RENDERER_DIR` is routinely set to a path relative to the build, which
-/// is how a relative name would otherwise be baked in.
+/// The link search path a build script names is read by a linker that Cargo starts in
+/// another directory, and it is printed in messages a person follows from wherever they are.
+/// `COMPOSE_RUST_RENDERER_DIR` is routinely set to a path relative to the build.
 ///
 /// Symbolic links are left alone rather than resolved. A renderer reached through a link
-/// is a deliberate arrangement, the directory it points at holds the same companion
-/// libraries either way, and resolving would replace the path someone chose with one they
-/// did not.
+/// is a deliberate arrangement, and resolving would replace the path someone chose with one
+/// they did not.
 pub fn absolute(dir: &Path) -> PathBuf {
     if dir.is_absolute() {
         return dir.to_path_buf();
     }
     match std::env::current_dir() {
         Ok(working) => working.join(dir),
-        // Nowhere to resolve against. A build that would have worked keeps working, and
-        // the name is no worse than it was before this step existed.
+        // Nowhere to resolve against, so the path stays as it was spelled.
         Err(_) => dir.to_path_buf(),
     }
 }
@@ -1237,10 +969,9 @@ fn build_it_yourself(crate_version: &str, target: &str) -> String {
     let artifact = artifact_file_name(crate_version, target);
     format!(
         "Any renderer you already have works too. Unpack {artifact}, or build one in a\n\
-         checkout of the compose-rust repository ({REPOSITORY_URL}): the static archive\n\
-         with renderer/desktop/scripts/build-macos.sh or\n\
-         renderer/desktop/scripts/build-linux.sh, the shared library with\n\
-         renderer/desktop/scripts/build-native.sh. Then set\n\
+         checkout of the compose-rust repository ({REPOSITORY_URL}) with\n\
+         renderer/desktop/scripts/build-macos.sh, renderer/desktop/scripts/build-linux.sh or\n\
+         renderer/desktop/scripts/build-windows.sh. Then set\n\
          {RENDERER_DIR_ENV} to the directory it wrote. The variable is checked first and\n\
          nothing is downloaded when it is set."
     )
@@ -1303,20 +1034,18 @@ pub fn windows_library_unreadable_message(library: &Path, error: &str, kit: Opti
     )
 }
 
-fn missing_from_env_message(env_dir: &Path, target_os: &str) -> String {
+fn missing_from_env_message(env_dir: &Path) -> String {
     format!(
         "compose-rust: {RENDERER_DIR_ENV} is set to {env_dir}, but no renderer is there.\n\
          \n\
-         Looked for {archive} (the static renderer) and for {shared} (the shared one) in\n\
-         {env_dir}, in {env_dir}/lib and in {env_dir}/bin. Point the variable either at the\n\
+         Looked for {RENDERER_ARCHIVE} in {env_dir}\n\
+         and, except on Windows, in {env_dir}/lib. Point the variable either at the\n\
          directory an artifact was unpacked into or straight at the directory holding the\n\
          renderer.\n\
          \n\
          Nothing was downloaded, because the variable is set. Unset it and this build\n\
          fetches the renderer for its own version by itself.",
         env_dir = env_dir.display(),
-        archive = renderer_static_file(target_os),
-        shared = renderer_lib_file(target_os),
     )
 }
 
@@ -1324,14 +1053,12 @@ fn unpublished_target_message(crate_version: &str, target: &str) -> String {
     format!(
         "compose-rust: no renderer is published for {target}.\n\
          \n\
-         The release builds these targets: {published}. The static renderer, which makes an\n\
-         application one executable, is published for {static_targets}. This build is for\n\
+         The release builds these targets: {published}. This build is for\n\
          {target}, so there is nothing to download, and a download would only have produced\n\
          a 404 that does not say which of the two is missing.\n\
          \n\
          {build_it_yourself}",
         published = PUBLISHED_TARGETS.join(", "),
-        static_targets = STATIC_TARGETS.join(", "),
         build_it_yourself = build_it_yourself(crate_version, target),
     )
 }
@@ -1512,50 +1239,6 @@ fn no_cache_root_message(crate_version: &str, target: &str) -> String {
     )
 }
 
-fn install_name_message(library: &Path, detail: &str, crate_version: &str, target: &str) -> String {
-    format!(
-        "compose-rust: could not set the renderer's install name ({detail}).\n\
-         \n\
-         The library has to be told that it lives at\n\
-         \n\
-         \x20   {library}\n\
-         \n\
-         or anything linking it records the name it came with, `@rpath/{file}`, and dyld\n\
-         cannot resolve that in an application that has no matching rpath. `install_name_tool`\n\
-         does it and comes with the Xcode command line tools, which the Rust linker needs\n\
-         anyway: `xcode-select --install`. A renderer in a directory this build cannot write\n\
-         to has to carry that name already; copy it somewhere writable and point\n\
-         {RENDERER_DIR_ENV} at the copy.\n\
-         \n\
-         {build_it_yourself}",
-        library = library.display(),
-        file = renderer_lib_file("macos"),
-        build_it_yourself = build_it_yourself(crate_version, target),
-    )
-}
-
-fn soname_message(library: &Path, detail: &str, crate_version: &str, target: &str) -> String {
-    format!(
-        "compose-rust: could not set the renderer's SONAME ({detail}).\n\
-         \n\
-         The library has to be told that it lives at\n\
-         \n\
-         \x20   {library}\n\
-         \n\
-         or anything linking it records its bare file name, `{file}`, and the loader cannot\n\
-         find that in an application that has no matching rpath. This build makes the change\n\
-         by editing the file, with no tool needed. `patchelf --set-soname` makes the same\n\
-         change and can make room where this could not. A renderer in a directory this build\n\
-         cannot write to has to carry that name already; copy it somewhere writable and\n\
-         point {RENDERER_DIR_ENV} at the copy.\n\
-         \n\
-         {build_it_yourself}",
-        library = library.display(),
-        file = renderer_lib_file("linux"),
-        build_it_yourself = build_it_yourself(crate_version, target),
-    )
-}
-
 fn unpack_failed_message(tarball: &Path, detail: &str) -> String {
     format!(
         "compose-rust: could not unpack the renderer artifact ({detail}).\n\
@@ -1567,18 +1250,16 @@ fn unpack_failed_message(tarball: &Path, detail: &str) -> String {
     )
 }
 
-fn unexpected_layout_message(tarball: &Path, unpacked_into: &Path, target_os: &str) -> String {
+fn unexpected_layout_message(tarball: &Path, unpacked_into: &Path) -> String {
     format!(
         "compose-rust: the renderer artifact unpacked, but does not contain a renderer.\n\
          \n\
-         Expected lib/{archive} or {subdir}/{shared} under {unpacked_into}, from {tarball}.\n\
+         Expected {RENDERER_ARCHIVE}, or lib/{RENDERER_ARCHIVE}, under\n\
+         {unpacked_into}, from {tarball}.\n\
          An artifact built for a different platform would look exactly like this. Delete that\n\
          directory and the downloaded artifact, then build again.",
         tarball = tarball.display(),
         unpacked_into = unpacked_into.display(),
-        archive = renderer_static_file(target_os),
-        subdir = renderer_lib_subdir(target_os),
-        shared = renderer_lib_file(target_os),
     )
 }
 
@@ -1594,11 +1275,10 @@ pub fn no_static_link_message(target: &str, lib_dir: &Path) -> String {
         "compose-rust: {lib_dir} holds a static renderer for {target}, and this crate does not\n\
          yet know how to link one there.\n\
          \n\
-         The static renderer is linked for {static_targets}. For {target} use the shared\n\
-         renderer the release publishes: unset {RENDERER_DIR_ENV}, or point it at a\n\
-         distribution that holds the shared library.",
+         The renderer is linked for {published}. For another target, build without the\n\
+         `native-renderer` feature.",
         lib_dir = lib_dir.display(),
-        static_targets = STATIC_TARGETS.join(", "),
+        published = PUBLISHED_TARGETS.join(", "),
     )
 }
 
@@ -1644,7 +1324,7 @@ pub fn every_failure_message(sample_dir: &Path) -> Vec<String> {
         target,
     );
     vec![
-        missing_from_env_message(sample_dir, "macos"),
+        missing_from_env_message(sample_dir),
         unpublished_target_message(version, "freebsd-x86_64"),
         offline_message(
             &artifact_file_name(version, target),
@@ -1688,23 +1368,11 @@ pub fn every_failure_message(sample_dir: &Path) -> Vec<String> {
         cannot_write_message(sample_dir, "read-only file system"),
         no_cache_root_message(version, target),
         unpack_failed_message(&tarball, "tar exited with 2"),
-        install_name_message(
-            &sample_dir.join(renderer_lib_file("macos")),
-            "not found",
-            version,
-            target,
-        ),
-        soname_message(
-            &sample_dir.join(renderer_lib_file("linux")),
-            "permission denied",
-            version,
-            "linux-x64",
-        ),
-        unexpected_layout_message(&tarball, sample_dir, "macos"),
+        unexpected_layout_message(&tarball, sample_dir),
         no_static_link_message("freebsd-x64", sample_dir),
         version_mismatch_message(sample_dir, "0.1.0", version, target),
         build_it_yourself(version, target),
-        static_override_missing_message(sample_dir, renderer_static_file("macos")),
+        static_override_missing_message(sample_dir, RENDERER_ARCHIVE),
         windows_kit_incomplete_message(sample_dir, "skiko/skia.lib", "Skia"),
         windows_library_unreadable_message(
             &sample_dir.join("skiko").join("skia.lib"),
@@ -1720,7 +1388,7 @@ pub fn every_failure_message(sample_dir: &Path) -> Vec<String> {
 /// The answer is not "is there a renderer" but "who resolves its symbols, and when".
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RendererLinkage {
-    /// Cargo links the shared library here, so the Host declares the C symbols and the
+    /// Cargo links the renderer here, so the Host declares the C symbols and the
     /// linker resolves them now.
     Linked,
     /// Something outside Cargo resolves them before anything runs: Xcode links the

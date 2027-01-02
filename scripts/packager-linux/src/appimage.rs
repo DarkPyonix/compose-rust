@@ -52,8 +52,7 @@ pub fn appimage_file_name(meta: &AppMetadata, arch: &str) -> String {
 }
 
 /// The script the runtime starts. It runs the application from the directory it was
-/// copied into, so the renderer and its companions sit beside it the way they did when
-/// it was built.
+/// copied into.
 pub fn apprun(meta: &AppMetadata) -> String {
     format!(
         "#!/bin/sh\n\
@@ -62,10 +61,6 @@ pub fn apprun(meta: &AppMetadata) -> String {
          # file's directory lets the unpacked AppDir run too.\n\
          APPDIR=\"${{APPDIR:-$(dirname \"$(readlink -f \"$0\")\")}}\"\n\
          export APPDIR\n\
-         # The renderer sits in lib/ beside the executable (or, in older packages, beside\n\
-         # it). An executable with an rpath finds it on its own; this covers one without.\n\
-         LD_LIBRARY_PATH=\"$APPDIR/usr/lib/{exec}/lib:$APPDIR/usr/lib/{exec}${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}\"\n\
-         export LD_LIBRARY_PATH\n\
          exec \"$APPDIR/usr/lib/{exec}/{exec}\" \"$@\"\n",
         name = meta.name.replace('\n', " "),
         exec = meta.exec
@@ -76,8 +71,8 @@ pub fn apprun(meta: &AppMetadata) -> String {
 #[derive(Debug, Clone)]
 pub struct AppDirInputs<'a> {
     pub meta: &'a AppMetadata,
-    /// A directory holding the executable and whatever must sit beside it (the renderer
-    /// and its companions), or the executable alone.
+    /// A directory holding the executable and whatever must sit beside it, or the
+    /// executable alone.
     pub payload: &'a Path,
     pub icons: &'a [Icon],
 }

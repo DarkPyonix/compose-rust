@@ -26,9 +26,9 @@ use windows_crt::{
 };
 
 use renderer_dir::{
-    CACHE_DIR_ENV, FetchError, RENDERER_DIR_ENV, RENDERER_URL_ENV, RendererKind, RendererLinkage,
-    RendererSource, Request, acquire_renderer, artifact_target, default_cache_root,
-    renderer_linkage, schema_hash_in_messages,
+    CACHE_DIR_ENV, FetchError, RENDERER_ARCHIVE, RENDERER_DIR_ENV, RENDERER_URL_ENV,
+    RendererLinkage, RendererSource, Request, acquire_renderer, artifact_target,
+    default_cache_root, renderer_linkage, schema_hash_in_messages,
 };
 
 /// Point at a directory holding a static renderer built in a checkout of this repository
@@ -78,7 +78,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed={DOCS_RS_ENV}");
     println!("cargo:rerun-if-changed=build/renderer_dir.rs");
     println!("cargo:rerun-if-changed=build/sha256.rs");
-    println!("cargo:rerun-if-changed=build/elf.rs");
     println!("cargo:rerun-if-changed=build/windows_crt.rs");
     println!("cargo:rerun-if-changed=build/windows_manifest.rs");
     println!("cargo:rerun-if-changed=build/application.manifest");
@@ -132,9 +131,8 @@ fn main() {
         RendererLinkage::Linked => {}
     }
 
-    // Mach-O can leave the Renderer's symbols unresolved and bind them from the shared
-    // library at load time. PE/COFF cannot, which is why the Windows renderer defines
-    // forwarding stubs instead, and ELF resolves them from the library we link below.
+    // This crate's own cdylib is not an application, so what only the application defines stays
+    // open in it. Mach-O binds such a symbol at load time when the link allows it.
     if target_os == "macos" {
         println!("cargo:rustc-link-arg-cdylib=-Wl,-undefined,dynamic_lookup");
     }
@@ -174,16 +172,10 @@ fn main() {
     };
     if let Some(dir) = static_override {
         let dir = renderer_dir::absolute(&PathBuf::from(dir));
-        if !dir
-            .join(renderer_dir::renderer_static_file(&target_os))
-            .is_file()
-        {
+        if !dir.join(RENDERER_ARCHIVE).is_file() {
             panic!(
                 "\n\n{}\n\n",
-                renderer_dir::static_override_missing_message(
-                    &dir,
-                    renderer_dir::renderer_static_file(&target_os)
-                )
+                renderer_dir::static_override_missing_message(&dir, RENDERER_ARCHIVE)
             );
         }
         check_schema_agreement(&dir);
@@ -194,24 +186,17 @@ fn main() {
 
     // Only present in a checkout of this repository, and only once its renderer has been
     // built. A consumer of the published crate has neither, which is why everything below
-    // it exists. The static archive comes first, because it is what the release ships for
-    // macOS and Linux; the native image is what a checkout built before that.
+    // it exists.
     let renderer_build = manifest_dir.join("../renderer/build");
-    let static_dir = match (target_os.as_str(), target_arch.as_str()) {
+    let workspace_dir = match (target_os.as_str(), target_arch.as_str()) {
         ("macos", _) => Some(renderer_build.join("macos")),
         ("linux", "x86_64") => Some(renderer_build.join("linux")),
         ("linux", "aarch64") => Some(renderer_build.join("linux-arm64")),
-        // What build-windows.sh writes: the Kotlin/Native static kit. Windows has no
-        // GraalVM DLL to fall back to.
+        // What build-windows.sh writes: the archive with the libraries an MSVC link needs.
         ("windows", _) => Some(renderer_build.join("windows")),
         _ => None,
     };
-    let shared_dir = renderer_build.join("native-image/dist/lib");
-    let workspace_dirs: Vec<&Path> = static_dir
-        .as_deref()
-        .into_iter()
-        .chain((target_os != "windows").then_some(shared_dir.as_path()))
-        .collect();
+    let workspace_dirs: Vec<&Path> = workspace_dir.as_deref().into_iter().collect();
     let cache_root = cache_root();
     // The schema this crate was generated from. It is what a renderer has to match, so it is
     // also what the cache is keyed by and what a renderer is looked up by when the release
@@ -283,10 +268,10 @@ fn main() {
     let lib_dir = renderer.lib_dir;
     check_schema_agreement(&lib_dir);
     check_webview_agreement(&lib_dir, webview);
-    match renderer.kind {
-        RendererKind::Static if target_os == "windows" => link_windows_native(&lib_dir),
-        RendererKind::Static => link_static(&target_os, &target, &lib_dir),
-        RendererKind::Shared => link_shared(&target_os, &lib_dir),
+    if target_os == "windows" {
+        link_windows_native(&lib_dir);
+    } else {
+        link_static(&target_os, &target, &lib_dir);
     }
 }
 
@@ -296,8 +281,8 @@ fn main() {
 /// the compression the Kotlin runtime uses for its own resources. Every one is part of the
 /// system, which is what lets the application be one file.
 ///
-/// A platform missing here has no static renderer yet. Windows is the next one: its
-/// archive slots in by adding its system libraries as a row of this table.
+/// Windows is not here: its renderer is a kit with libraries of its own beside the archive,
+/// which `link_windows_native` names.
 struct StaticLink {
     frameworks: &'static [&'static str],
     libraries: &'static [&'static str],
@@ -380,9 +365,7 @@ fn link_static(target_os: &str, target: &str, lib_dir: &Path) {
     // in no time at all.
     println!(
         "cargo:rerun-if-changed={}",
-        lib_dir
-            .join(renderer_dir::renderer_static_file(target_os))
-            .display()
+        lib_dir.join(RENDERER_ARCHIVE).display()
     );
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=static=compose_rust_renderer");
@@ -401,39 +384,6 @@ fn link_static(target_os: &str, target: &str, lib_dir: &Path) {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
     println!("cargo:rustc-cfg=renderer_linked");
-}
-
-/// Links a shared renderer: the GraalVM native image, which a checkout can still build for
-/// macOS and Linux. Windows has none; its renderer is the static kit.
-fn link_shared(target_os: &str, lib_dir: &Path) {
-    println!("cargo:rerun-if-changed={}", lib_dir.display());
-    println!("cargo:rustc-link-search=native={}", lib_dir.display());
-    println!("cargo:rustc-cfg=renderer_linked");
-
-    println!("cargo:rustc-link-lib=dylib=compose_rust_renderer");
-    // No rpath. It would not reach an application that merely depends on this crate,
-    // because Cargo does not pass a dependency's link arguments on, and emitting one here
-    // anyway would leave this repository's own binaries loading the renderer by a route no
-    // consumer has. The renderer is named after the absolute path it sits at instead,
-    // which every binary that links it records for itself: on macOS that name is the
-    // install name, and on Linux it is the SONAME, which acquiring the renderer sets
-    // because the linker copies a SONAME into DT_NEEDED as it stands. Without one, GNU ld
-    // would record a library it found through `-l` and the search path by its bare file
-    // name, and the loader would have to search for it on a path the binary does not
-    // have.
-    //
-    // The Renderer resolves the Host's compose_rust_host_* symbols from this executable.
-    // GNU ld spells this `--export-dynamic`. Passing the macOS spelling to it is not a
-    // harmless no-op: `-export_dynamic` parses as `-e xport_dynamic`, which sets the
-    // entry point to a symbol that does not exist, so the link succeeds with a warning
-    // and the program jumps into the middle of its own text and dies on the first
-    // instruction.
-    let export_dynamic = if target_os == "macos" {
-        "-Wl,-export_dynamic"
-    } else {
-        "-Wl,--export-dynamic"
-    };
-    println!("cargo:rustc-link-arg={export_dynamic}");
 }
 
 /// Links the Windows renderer that Kotlin/Native built, and everything beside it.
@@ -877,9 +827,9 @@ fn wget(url: &str, destination: &Path) -> Result<(), FetchError> {
 /// The Android renderer's Kotlin, copied into the Gradle project that is building this.
 ///
 /// Android is the one platform where the Kotlin cannot travel as a compiled artifact. The
-/// desktop ships a native-image shared library and iOS a Kotlin/Native archive; Android
-/// runs on ART, so the Kotlin is compiled by the application's own Gradle build and has
-/// to be there in source form when it runs. dx's template accepts Maven coordinates and
+/// desktop and iOS ship a Kotlin/Native archive; Android runs on ART, so the Kotlin is
+/// compiled by the application's own Gradle build and has to be there in source form when it
+/// runs. dx's template accepts Maven coordinates and
 /// nothing else for dependencies, so handing it a compiled library is not possible even
 /// if one existed.
 ///

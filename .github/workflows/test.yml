@@ -603,13 +603,6 @@ jobs:
             ~/.cargo/bin/wasm2es6js
           key: ${{ steps.cache-wasm-bindgen.outputs.cache-primary-key }}
 
-      - name: Install patchelf
-        # The same test bundles that application the way one that ships would, which means
-        # rewriting the executable's DT_NEEDED entry. Without patchelf it says so and skips
-        # that half rather than passing quietly.
-        if: runner.os == 'Linux'
-        run: bash .github/scripts/apt-update.sh && sudo apt-get install -y patchelf
-
       - name: Run scripts/tests
         # Every test runs whatever came before it. Stopping at the first red meant one
         # failing test hid every test after it, and those went unrun without anyone

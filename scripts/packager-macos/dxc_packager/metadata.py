@@ -59,7 +59,7 @@ CATEGORIES = {
 _BUNDLE_VERSION = re.compile(r"^\d+(\.\d+){0,2}$")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 
-# Compose's AWT and Metal paths and the renderer are built and tested on macOS 13 and
+# The renderer is built and tested on macOS 13 and
 # newer, so nothing older is promised.
 DEFAULT_MINIMUM_SYSTEM_VERSION = "13.0"
 

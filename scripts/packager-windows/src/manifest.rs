@@ -2,8 +2,8 @@
 //!
 //! The application is an ordinary Win32 executable, so the package declares it as one:
 //! `Windows.FullTrustApplication` as the entry point and the `runFullTrust` restricted
-//! capability. That capability is what lets the renderer load its DLL, read its font
-//! configuration and open files the way it does unpackaged; the Store accepts it for
+//! capability. That capability is what lets the application open files and start programs
+//! the way it does unpackaged; the Store accepts it for
 //! desktop applications, with a sentence of justification at submission.
 
 use crate::metadata::AppMetadata;

@@ -26,7 +26,7 @@ REQUIRED:
     --out <dir>          Where the layout, .msix and .msixbundle are written
 
 OPTIONS:
-    --payload-dir <dir>  Package this whole directory (renderer beside the program)
+    --payload-dir <dir>  Package this whole directory (files beside the program)
     --channel <name>     store (default) or sideload
     --revision <n>       Fourth version part; sideload only (a build number that grows)
     --version <semver>   Use this instead of the version in Cargo.toml
