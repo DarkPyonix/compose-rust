@@ -7388,20 +7388,28 @@ mod tests {
     /// string and HID usage, and consuming it is the call's result.
     #[test]
     fn fr45_container_key_down_sees_escape_and_consumes_it() {
+        use crate::ui::widgets::{ContainerHandlers, FocusAndKeyHandlers};
         use std::sync::{Arc, Mutex};
 
         let seen: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(Vec::new()));
         let seen_for_root = Arc::clone(&seen);
         let mut host = crate::ComposeHost::with_content(move || {
             let seen = Arc::clone(&seen_for_root);
+            let on_key_down = move |event: crate::KeyEvent| {
+                seen.lock()
+                    .unwrap()
+                    .push((event.text().to_owned(), event.code()));
+                if event.text() == "Escape" {
+                    event.consume();
+                }
+            };
             crate::ui::widgets::Column()
-                .on_key_down(move |event| {
-                    seen.lock()
-                        .unwrap()
-                        .push((event.text().to_owned(), event.code()));
-                    if event.text() == "Escape" {
-                        event.consume();
-                    }
+                .handlers(ContainerHandlers {
+                    focus_and_keys: FocusAndKeyHandlers {
+                        on_key_down: Some(std::boxed::Box::new(on_key_down)),
+                        ..FocusAndKeyHandlers::default()
+                    },
+                    ..ContainerHandlers::default()
                 })
                 .content(|| {
                     crate::ui::widgets::Text("session list");

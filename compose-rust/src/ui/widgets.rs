@@ -57,11 +57,53 @@ fn value_handler(handler: Option<Box<dyn FnMut(f64)>>) -> EventCallback {
     }
 }
 
+/// Everything a container can hear, boxed, so one body serves every call site whatever the
+/// handlers' types are. A container given none of it costs nothing.
+#[derive(Default)]
+pub(crate) struct ContainerHandlers {
+    /// Makes the container a button. The Renderer gives it keyboard focus, runs the handler
+    /// on a click and on Enter or Space, announces it to assistive technology as a button,
+    /// and shows hover, pressed and focus state. Without it the container is not a control.
+    pub(crate) on_click: Option<Box<dyn FnMut()>>,
+    pub(crate) pointer: Option<PointerSubscription>,
+    pub(crate) nested_scroll: Option<NestedScrollSubscription>,
+    pub(crate) focus_and_keys: FocusAndKeyHandlers,
+    pub(crate) tear_off: Option<TearOff>,
+}
+
+impl ContainerHandlers {
+    /// Writes the handlers as the attributes and listeners the wire needs. It binds the
+    /// focus handle to the next node, so it is called right before `emit`.
+    fn write(self, attrs: &mut Attrs, listeners: &mut Vec<(&'static str, EventCallback)>) {
+        pointer_input(self.pointer, attrs, listeners);
+        nested_scroll_input(self.nested_scroll, attrs, listeners);
+        click_input(self.on_click, listeners);
+        text_input_caret_attr(self.focus_and_keys.text_input_caret, attrs);
+        focus_and_key_input(self.focus_and_keys, listeners);
+        tear_off_input(self.tear_off, attrs, listeners);
+    }
+}
+
+/// Adds `handlers` to a builder that has a `handlers` field.
+macro_rules! container_handlers {
+    ($name:ident) => {
+        impl $name {
+            /// What the container hears.
+            pub(crate) fn handlers(mut self, handlers: ContainerHandlers) -> Self {
+                self.handlers = handlers;
+                self
+            }
+        }
+    };
+}
+
 /// A node's subscription to pointer input: the kinds it wants and the handler that gets
-/// them. A node without one has no pointer input at all.
-struct PointerSubscription {
-    kinds: PointerKinds,
-    handler: Box<dyn FnMut(PointerEvent)>,
+/// them. The handler runs on the same call as the input; calling `consume` on the event
+/// keeps it from the nearest subscribed ancestor and from the Renderer's own handling. A
+/// node without a subscription has no pointer input at all.
+pub(crate) struct PointerSubscription {
+    pub(crate) kinds: PointerKinds,
+    pub(crate) handler: Box<dyn FnMut(PointerEvent)>,
 }
 
 /// Writes a subscription as the two things the wire needs: the handler, and the mask. A
@@ -89,9 +131,12 @@ fn pointer_input(
 
 /// What a node says about windows that is not a window's own: the key it is torn
 /// off under, and the handler for a dragged window passing over it.
-struct TearOff {
-    key: Option<String>,
-    drag_over: Option<Box<dyn FnMut(crate::windows::WindowDragOver)>>,
+pub(crate) struct TearOff {
+    /// The `RestoreKey` of the window the node is pulled out into.
+    pub(crate) key: Option<String>,
+    /// Hears a dragged window pass over this node: where a tab row shows the place a
+    /// dropped tab would go.
+    pub(crate) drag_over: Option<Box<dyn FnMut(crate::windows::WindowDragOver)>>,
 }
 
 /// Writes a node's tear-off key and drag-over handler as what the wire needs. A node with
@@ -119,65 +164,6 @@ fn tear_off_input(
             ))),
         ));
     }
-}
-
-/// Adds `tear_off_key` and `on_window_drag_over` to a builder that has a `tear_off` field.
-macro_rules! tear_off {
-    ($name:ident) => {
-        impl $name {
-            /// Lets the user pull this node out into a window of its own, named by `key`:
-            /// the `RestoreKey` of the window that results.
-            pub(crate) fn tear_off_key(mut self, key: impl Into<String>) -> Self {
-                self.tear_off
-                    .get_or_insert_with(|| TearOff {
-                        key: None,
-                        drag_over: None,
-                    })
-                    .key = Some(key.into());
-                self
-            }
-
-            /// Hears a dragged window pass over this node: where a tab row shows the place
-            /// a dropped tab would go.
-            pub(crate) fn on_window_drag_over(
-                mut self,
-                handler: impl FnMut(crate::windows::WindowDragOver) + 'static,
-            ) -> Self {
-                self.tear_off
-                    .get_or_insert_with(|| TearOff {
-                        key: None,
-                        drag_over: None,
-                    })
-                    .drag_over = Some(std::boxed::Box::new(handler));
-                self
-            }
-
-            /// Makes this node take text from the platform's input method while it has
-            /// focus, and hears what it gives: compositions starting, changing and ending,
-            /// and text committed without one. For a node that draws its own text, such as
-            /// a terminal. A key the node's key-down handler consumes never reaches the
-            /// input method. A Host that consumes keys carrying text therefore keeps the
-            /// input method from composing them: leave text keys unconsumed and take their
-            /// text here. The key that opens a composition reaches the key-down handler
-            /// first; once a composition is open, its keys stay with the input method.
-            /// Only `Box`, `Column` and `Row` take it.
-            pub(crate) fn on_text_input(
-                mut self,
-                handler: impl FnMut(TextInput) + 'static,
-            ) -> Self {
-                self.focus_and_keys.on_text_input = Some(std::boxed::Box::new(handler));
-                self
-            }
-
-            /// Where this node draws its caret, as `[x, y, width, height]` in dp from its
-            /// top left. The input method opens its candidate window there; without it the
-            /// node's own rectangle is used.
-            pub(crate) fn text_input_caret(mut self, caret: [f32; 4]) -> Self {
-                self.focus_and_keys.text_input_caret = Some(caret);
-                self
-            }
-        }
-    };
 }
 
 /// Adds `on_pointer` to a builder that has a `pointer` field.
@@ -246,27 +232,6 @@ pub(crate) fn nested_scroll_input(
     ));
 }
 
-/// Adds `on_nested_scroll` to a builder that has a `nested_scroll` field.
-macro_rules! nested_scroll_subscription {
-    ($name:ident) => {
-        impl $name {
-            /// Subscribes the node to the phases in `kinds` of every scroll inside it, its
-            /// own included when it scrolls. The handler runs on the same call as the step
-            /// and answers with `consume`: what it takes is gone before the step is applied.
-            ///
-            /// A node that never calls this gets no nested scroll modifier, and costs nothing.
-            pub(crate) fn on_nested_scroll(
-                mut self,
-                kinds: NestedScrollKinds,
-                handler: impl FnMut(NestedScroll) + 'static,
-            ) -> Self {
-                self.nested_scroll = Some(NestedScrollSubscription::new(kinds, handler));
-                self
-            }
-        }
-    };
-}
-
 /// Writes a container's click handler as the listener the wire needs. A container that was
 /// given none has no `OnClick` at all, so it is not a control: it takes no focus, no key and
 /// no pointer press, and says nothing to assistive technology.
@@ -279,36 +244,31 @@ fn click_input(
     }
 }
 
-/// Adds `on_click` to a builder that has an `on_click` field.
-macro_rules! click_handler {
-    ($name:ident) => {
-        impl $name {
-            /// Makes the container a button. The Renderer gives it keyboard focus, runs
-            /// the handler on a click and on Enter or Space, announces it to assistive
-            /// technology as a button, and shows hover, pressed and focus state.
-            ///
-            /// A container that never calls this is not a control and costs nothing.
-            pub(crate) fn on_click(mut self, handler: impl FnMut() + 'static) -> Self {
-                self.on_click = Some(std::boxed::Box::new(handler));
-                self
-            }
-        }
-    };
-}
-
 /// Optional focus and key handlers on a node. A node that registers none of these
 /// emits no focus or key listener property on the wire.
 #[derive(Default)]
-struct FocusAndKeyHandlers {
-    on_focus_gained: Option<Box<dyn FnMut()>>,
-    on_focus_lost: Option<Box<dyn FnMut()>>,
-    on_key_down: Option<Box<dyn FnMut(KeyEvent)>>,
-    on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
-    on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
-    on_back_requested: Option<Box<dyn FnMut(BackRequested)>>,
-    on_text_input: Option<Box<dyn FnMut(TextInput)>>,
-    text_input_caret: Option<[f32; 4]>,
-    focus_handle: Option<super::FocusHandle>,
+pub(crate) struct FocusAndKeyHandlers {
+    /// Runs when this node or a descendant inside it gains keyboard focus.
+    pub(crate) on_focus_gained: Option<Box<dyn FnMut()>>,
+    /// Runs when this node and its descendants lose keyboard focus.
+    pub(crate) on_focus_lost: Option<Box<dyn FnMut()>>,
+    /// Sees each key pressed while this node or a descendant inside it holds focus; calling
+    /// `consume` on the event keeps the Renderer from acting on it.
+    pub(crate) on_key_down: Option<Box<dyn FnMut(KeyEvent)>>,
+    /// Sees each key released while this node or a descendant inside it holds focus.
+    pub(crate) on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
+    /// Runs once when this node's size motion comes to rest, with the size it settled at in
+    /// dp. A run interrupted by a newer size is not reported.
+    pub(crate) on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
+    /// Hears a request to go back that no open overlay and no focused control took. Calling
+    /// `consume` on the event ends it there.
+    pub(crate) on_back_requested: Option<Box<dyn FnMut(BackRequested)>>,
+    /// Takes text from the platform's input method while this node has focus. A key
+    /// `on_key_down` consumes never reaches the input method.
+    pub(crate) on_text_input: Option<Box<dyn FnMut(TextInput)>>,
+    /// Where this node draws its caret, as `[x, y, width, height]` in dp from its top left.
+    pub(crate) text_input_caret: Option<[f32; 4]>,
+    pub(crate) focus_handle: Option<super::FocusHandle>,
 }
 
 /// Writes where a node that takes text input draws its caret, four `f32` in dp. A node
@@ -425,69 +385,6 @@ fn focus_and_key_input(
     text_input(handlers.on_text_input.take(), listeners);
 }
 
-macro_rules! focus_and_key_handlers {
-    ($name:ident) => {
-        impl $name {
-            /// Runs when this node or a descendant inside it gains keyboard focus.
-            pub(crate) fn on_focus_gained(mut self, handler: impl FnMut() + 'static) -> Self {
-                self.focus_and_keys.on_focus_gained = Some(std::boxed::Box::new(handler));
-                self
-            }
-
-            /// Runs when this node and its descendants lose keyboard focus.
-            pub(crate) fn on_focus_lost(mut self, handler: impl FnMut() + 'static) -> Self {
-                self.focus_and_keys.on_focus_lost = Some(std::boxed::Box::new(handler));
-                self
-            }
-
-            /// Sees each key pressed while this node or a descendant inside it holds focus;
-            /// calling `consume` on the event keeps the Renderer from acting on it.
-            pub(crate) fn on_key_down(mut self, handler: impl FnMut(KeyEvent) + 'static) -> Self {
-                self.focus_and_keys.on_key_down = Some(std::boxed::Box::new(handler));
-                self
-            }
-
-            /// Sees each key released while this node or a descendant inside it holds focus.
-            pub(crate) fn on_key_up(mut self, handler: impl FnMut(KeyEvent) + 'static) -> Self {
-                self.focus_and_keys.on_key_up = Some(std::boxed::Box::new(handler));
-                self
-            }
-
-            /// Binds `handle` to this node, so `handle.request()` puts keyboard focus here.
-            pub(crate) fn focus_handle(mut self, handle: &super::FocusHandle) -> Self {
-                self.focus_and_keys.focus_handle = Some(handle.clone());
-                self
-            }
-
-            /// Runs once when this node's size motion comes to rest, with the size it settled
-            /// at in dp. The node needs `Modifier::motion` for its size to move; without it
-            /// nothing is reported. A run interrupted by a newer size is not reported, only
-            /// the one that settles, and under reduced motion it arrives in the frame the
-            /// size changes in.
-            pub(crate) fn on_motion_finished(
-                mut self,
-                handler: impl FnMut(MotionFinished) + 'static,
-            ) -> Self {
-                self.focus_and_keys.on_motion_finished = Some(std::boxed::Box::new(handler));
-                self
-            }
-
-            /// Hears a request to go back that no open overlay and no focused control took:
-            /// Android's back, Escape, a mouse's back button or an iOS edge swipe. The
-            /// innermost node with a handler hears it first; calling `consume` on the event
-            /// ends it there, and leaving it passes it to the next handler out and then to
-            /// the platform.
-            pub(crate) fn on_back_requested(
-                mut self,
-                handler: impl FnMut(BackRequested) + 'static,
-            ) -> Self {
-                self.focus_and_keys.on_back_requested = Some(std::boxed::Box::new(handler));
-                self
-            }
-        }
-    };
-}
-
 /// Composes the description when the statement it was written in ends.
 macro_rules! composed_on_drop {
     ($name:ident $(<$lifetime:lifetime>)?) => {
@@ -497,7 +394,7 @@ macro_rules! composed_on_drop {
                 // out would only risk a second one.
                 if !self.done && !std::thread::panicking() {
                     self.done = true;
-                    self.compose(|| {});
+                    self.compose(&mut || {});
                 }
             }
         }
@@ -513,6 +410,10 @@ macro_rules! composed_on_drop {
 }
 
 /// A container's `content`: composes it now, with these children.
+///
+/// Every call site has a closure type of its own, so whatever is generic over the content is
+/// compiled again for each of them. Only this method is: `compose` and all it calls take
+/// the content as a `dyn FnMut`, which runs once.
 macro_rules! container {
     ($name:ident $(<$lifetime:lifetime>)?) => {
         composed_on_drop!($name $(<$lifetime>)?);
@@ -521,7 +422,12 @@ macro_rules! container {
             /// Composes this widget with `content` as its children.
             pub(crate) fn content(mut self, content: impl FnOnce()) {
                 self.done = true;
-                self.compose(content);
+                let mut content = Some(content);
+                self.compose(&mut || {
+                    if let Some(content) = content.take() {
+                        content();
+                    }
+                });
             }
         }
     };
@@ -562,11 +468,7 @@ macro_rules! linear {
         pub(crate) struct $name {
             modifier: Modifier,
             linear: Linear,
-            pointer: Option<PointerSubscription>,
-            nested_scroll: Option<NestedScrollSubscription>,
-            on_click: Option<Box<dyn FnMut()>>,
-            focus_and_keys: FocusAndKeyHandlers,
-            tear_off: Option<TearOff>,
+            handlers: ContainerHandlers,
             done: bool,
         }
 
@@ -575,11 +477,7 @@ macro_rules! linear {
             $name {
                 modifier: Modifier::new(),
                 linear: Linear::default(),
-                pointer: None,
-                nested_scroll: None,
-                on_click: None,
-                focus_and_keys: FocusAndKeyHandlers::default(),
-                tear_off: None,
+                handlers: ContainerHandlers::default(),
                 done: false,
             }
         }
@@ -630,19 +528,12 @@ macro_rules! linear {
                 self
             }
 
-            fn compose(&mut self, content: impl FnOnce()) {
+            fn compose(&mut self, content: &mut dyn FnMut()) {
                 let modifier = std::mem::take(&mut self.modifier);
                 let linear = std::mem::take(&mut self.linear);
-                let pointer = self.pointer.take();
-                let tear_off = self.tear_off.take();
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
-                pointer_input(pointer, &mut subscription, &mut listeners);
-                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
-                click_input(self.on_click.take(), &mut listeners);
-                text_input_caret_attr(self.focus_and_keys.text_input_caret.take(), &mut subscription);
-                focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
-                tear_off_input(tear_off, &mut subscription, &mut listeners);
+                std::mem::take(&mut self.handlers).write(&mut subscription, &mut listeners);
                 emit(
                     widget_key($key),
                     WidgetKind::$widget,
@@ -658,11 +549,7 @@ macro_rules! linear {
         }
 
         container!($name);
-        pointer_subscription!($name);
-        nested_scroll_subscription!($name);
-        click_handler!($name);
-        focus_and_key_handlers!($name);
-        tear_off!($name);
+        container_handlers!($name);
     };
 }
 
@@ -730,7 +617,7 @@ impl FlowRowScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (horizontal_spacing, vertical_spacing) =
             (self.horizontal_spacing, self.vertical_spacing);
@@ -775,11 +662,7 @@ motion_handler!(FlowRowScope);
 pub(crate) struct ComposeBox {
     modifier: Modifier,
     alignment: Option<Alignment>,
-    pointer: Option<PointerSubscription>,
-    nested_scroll: Option<NestedScrollSubscription>,
-    on_click: Option<Box<dyn FnMut()>>,
-    focus_and_keys: FocusAndKeyHandlers,
-    tear_off: Option<TearOff>,
+    handlers: ContainerHandlers,
     done: bool,
 }
 
@@ -788,11 +671,7 @@ pub(crate) fn Box() -> ComposeBox {
     ComposeBox {
         modifier: Modifier::new(),
         alignment: None,
-        pointer: None,
-        nested_scroll: None,
-        on_click: None,
-        focus_and_keys: FocusAndKeyHandlers::default(),
-        tear_off: None,
+        handlers: ContainerHandlers::default(),
         done: false,
     }
 }
@@ -804,21 +683,11 @@ impl ComposeBox {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let (modifier, alignment) = (std::mem::take(&mut self.modifier), self.alignment);
-        let pointer = self.pointer.take();
-        let tear_off = self.tear_off.take();
         let mut listeners = Vec::new();
         let mut subscription = Attrs::new();
-        pointer_input(pointer, &mut subscription, &mut listeners);
-        nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
-        click_input(self.on_click.take(), &mut listeners);
-        text_input_caret_attr(
-            self.focus_and_keys.text_input_caret.take(),
-            &mut subscription,
-        );
-        focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
-        tear_off_input(tear_off, &mut subscription, &mut listeners);
+        std::mem::take(&mut self.handlers).write(&mut subscription, &mut listeners);
         emit(
             widget_key("compose_rust::ui::Box"),
             WidgetKind::Box,
@@ -834,11 +703,7 @@ impl ComposeBox {
 }
 
 container!(ComposeBox);
-pointer_subscription!(ComposeBox);
-nested_scroll_subscription!(ComposeBox);
-click_handler!(ComposeBox);
-focus_and_key_handlers!(ComposeBox);
-tear_off!(ComposeBox);
+container_handlers!(ComposeBox);
 
 /// A plain container with the standard Modifiers and nothing of its own.
 macro_rules! plain_container {
@@ -846,10 +711,7 @@ macro_rules! plain_container {
         #[doc = concat!("A `", stringify!($widget), "` and its builder.")]
         pub(crate) struct $name {
             modifier: Modifier,
-            pointer: Option<PointerSubscription>,
-            nested_scroll: Option<NestedScrollSubscription>,
-            on_click: Option<Box<dyn FnMut()>>,
-            focus_and_keys: FocusAndKeyHandlers,
+            handlers: ContainerHandlers,
             done: bool,
         }
 
@@ -857,24 +719,17 @@ macro_rules! plain_container {
         pub(crate) fn $widget() -> $name {
             $name {
                 modifier: Modifier::new(),
-                pointer: None,
-                nested_scroll: None,
-                on_click: None,
-                focus_and_keys: FocusAndKeyHandlers::default(),
+                handlers: ContainerHandlers::default(),
                 done: false,
             }
         }
 
         impl $name {
-            fn compose(&mut self, content: impl FnOnce()) {
+            fn compose(&mut self, content: &mut dyn FnMut()) {
                 let modifier = std::mem::take(&mut self.modifier);
-                let pointer = self.pointer.take();
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
-                pointer_input(pointer, &mut subscription, &mut listeners);
-                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
-                click_input(self.on_click.take(), &mut listeners);
-                focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
+                std::mem::take(&mut self.handlers).write(&mut subscription, &mut listeners);
                 emit(
                     widget_key($key),
                     WidgetKind::$widget,
@@ -889,10 +744,7 @@ macro_rules! plain_container {
         }
 
         container!($name);
-        pointer_subscription!($name);
-        nested_scroll_subscription!($name);
-        click_handler!($name);
-        focus_and_key_handlers!($name);
+        container_handlers!($name);
     };
 }
 
@@ -1064,10 +916,7 @@ macro_rules! scroll_container {
             scroll_state: Option<ScrollState>,
             snap: Snap,
             scrollbar: ScrollbarWidth,
-            pointer: Option<PointerSubscription>,
-            nested_scroll: Option<NestedScrollSubscription>,
-            on_click: Option<Box<dyn FnMut()>>,
-            focus_and_keys: FocusAndKeyHandlers,
+            handlers: ContainerHandlers,
             done: bool,
         }
 
@@ -1078,10 +927,7 @@ macro_rules! scroll_container {
                 scroll_state: None,
                 snap: Snap::None,
                 scrollbar: ScrollbarWidth::Auto,
-                pointer: None,
-                nested_scroll: None,
-                on_click: None,
-                focus_and_keys: FocusAndKeyHandlers::default(),
+                handlers: ContainerHandlers::default(),
                 done: false,
             }
         }
@@ -1116,19 +962,15 @@ macro_rules! scroll_container {
                 self
             }
 
-            fn compose(&mut self, content: impl FnOnce()) {
+            fn compose(&mut self, content: &mut dyn FnMut()) {
                 let modifier = std::mem::take(&mut self.modifier);
                 let snap = self.snap;
                 let scrollbar = self.scrollbar;
                 let scroll_state = self.scroll_state.take();
-                let pointer = self.pointer.take();
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
                 scroll_state_input(scroll_state, $vertical, &mut subscription, &mut listeners);
-                pointer_input(pointer, &mut subscription, &mut listeners);
-                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
-                click_input(self.on_click.take(), &mut listeners);
-                focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
+                std::mem::take(&mut self.handlers).write(&mut subscription, &mut listeners);
                 emit(
                     widget_key($key),
                     WidgetKind::$widget,
@@ -1155,10 +997,7 @@ macro_rules! scroll_container {
         }
 
         container!($name);
-        pointer_subscription!($name);
-        nested_scroll_subscription!($name);
-        click_handler!($name);
-        focus_and_key_handlers!($name);
+        container_handlers!($name);
     };
 }
 
@@ -1368,7 +1207,7 @@ impl TextScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let spans = std::mem::take(&mut self.spans);
@@ -1814,7 +1653,7 @@ impl TextFieldScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let placeholder = std::mem::take(&mut self.placeholder);
@@ -2292,7 +2131,7 @@ impl ButtonScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let (icon, enabled, variant, kind, color) =
@@ -2398,7 +2237,7 @@ macro_rules! toggle {
                 self
             }
 
-            fn compose(&mut self, content: impl FnOnce()) {
+            fn compose(&mut self, content: &mut dyn FnMut()) {
                 let modifier = std::mem::take(&mut self.modifier);
                 let (checked, enabled) = (self.checked, self.enabled);
                 let indeterminate = self.indeterminate;
@@ -2665,7 +2504,7 @@ impl SliderScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let thumb_size = self.thumb_size;
         let (color, value, min, max, steps, enabled) = (
@@ -2766,7 +2605,7 @@ impl ProgressIndicatorScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (value, determinate, circular) = (self.value, self.determinate, self.circular);
         let (color, track_color) = (self.color, self.track_color);
@@ -2825,7 +2664,7 @@ impl DividerScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let vertical = self.vertical;
         let motion = self.on_motion_finished.take();
@@ -2978,7 +2817,7 @@ impl AssetScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (widget, source, color) = (self.widget, self.source, self.color);
         let content_scale = self.content_scale;
@@ -3065,7 +2904,7 @@ impl CanvasScope {
         self.view_box(1.0, 1.0)
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let commands = std::mem::take(&mut self.commands);
         let view_box = self.view_box;
@@ -3139,7 +2978,7 @@ impl DatePickerScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (value, min, max, enabled) = (self.value, self.min, self.max, self.enabled);
         let handler = match self.on_change.take() {
@@ -3217,7 +3056,7 @@ impl TimePickerScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (value, min, max, enabled) = (self.value, self.min, self.max, self.enabled);
         let handler = match self.on_change.take() {
@@ -3308,7 +3147,7 @@ impl DropdownScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (selected_index, enabled, closed) = (self.selected_index, self.enabled, self.closed);
         let bare = self.bare;
@@ -3412,7 +3251,7 @@ impl MenuItemScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let (icon, selected, enabled, color) = (self.icon, self.selected, self.enabled, self.color);
@@ -3486,7 +3325,7 @@ impl SubmenuScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let (icon, enabled) = (self.icon, self.enabled);
@@ -3653,7 +3492,7 @@ impl ModalScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (widget, open) = (self.widget, self.open);
         // Each is sent only when it says something other than the default, so a sheet
@@ -3765,7 +3604,7 @@ impl<'a> MenuScope<'a> {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let expanded = self.expanded;
         let anchor = self.anchor.take();
@@ -3899,7 +3738,7 @@ impl<'a> PopoverScope<'a> {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let open = self.open;
         let (placement, align, offset) = (self.placement, self.align, self.offset);
@@ -4002,7 +3841,7 @@ impl NativeViewScope {
         self
     }
 
-    fn compose(&mut self, _content: impl FnOnce()) {
+    fn compose(&mut self, _content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let visible = self.visible;
         let handle = self.handle;
@@ -4211,7 +4050,7 @@ impl MediaPlayerScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let widget = self.widget;
         let source = std::mem::replace(&mut self.source, crate::ui::MediaSource::Asset(0));
@@ -4357,7 +4196,7 @@ impl TabsScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (color, selected_index) = (self.color, self.selected_index);
         let motion = self.on_motion_finished.take();
@@ -4420,7 +4259,7 @@ impl TopAppBarScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let title = std::mem::take(&mut self.title);
         let separator = self.separator;
@@ -4464,7 +4303,7 @@ pub(crate) fn Tooltip(text: impl Into<String>) -> TooltipScope {
 }
 
 impl TooltipScope {
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let motion = self.on_motion_finished.take();
@@ -4541,7 +4380,7 @@ impl<'a> ScaffoldScope<'a> {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (top_bar, bottom_bar, floating_action) = (
             self.top_bar.take(),
@@ -4642,7 +4481,7 @@ impl<'a> NavigationScope<'a> {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let selected_index = self.selected_index;
         let compact = self.compact;
@@ -4754,7 +4593,7 @@ impl NavigationItemScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let section = self.section.take();
@@ -4834,7 +4673,7 @@ impl FileDropTargetScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let alignment = self.alignment;
         let dropped: EventCallback = match self.on_files_dropped.take() {
@@ -4939,7 +4778,7 @@ impl ChipScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let (max_lines, overflow) = (self.max_lines, self.overflow);
@@ -5001,7 +4840,7 @@ impl FloatingActionScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let icon = self.icon;
@@ -5064,7 +4903,7 @@ impl BadgeScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = self.text.take();
         let (value, color) = (self.value, self.color);
@@ -5182,7 +5021,7 @@ impl SplitPaneScope {
         self
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let label = self.label.take();
         let (value, min, max, collapsible, collapse_below, selected_index) = (
@@ -5250,7 +5089,7 @@ pub(crate) fn LinearProgressIndicator(progress: f32) -> LinearProgressIndicatorS
 }
 
 impl LinearProgressIndicatorScope {
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         let modifier = std::mem::take(&mut self.modifier);
         let progress = self.progress;
         let motion = self.on_motion_finished.take();
@@ -5344,7 +5183,7 @@ impl Drop for WindowScope {
         // only risk a second one.
         if !self.done && !std::thread::panicking() {
             self.done = true;
-            self.compose(|| {});
+            self.compose(&mut || {});
         }
     }
 }
@@ -5495,10 +5334,15 @@ impl WindowScope {
     /// Composes this window with `content` as its children.
     pub(crate) fn content(mut self, content: impl FnOnce()) {
         self.done = true;
-        self.compose(content);
+        let mut content = Some(content);
+        self.compose(&mut || {
+            if let Some(content) = content.take() {
+                content();
+            }
+        });
     }
 
-    fn compose(&mut self, content: impl FnOnce()) {
+    fn compose(&mut self, content: &mut dyn FnMut()) {
         use crate::windows::WindowEvent;
         let pair = |value: (f32, f32)| {
             let mut bytes = Vec::with_capacity(8);

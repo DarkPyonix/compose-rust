@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A container is compiled once, not at each place that calls it
+
+`Row!`, `Column!`, `Box!`, `Spacer!` and the other containers each have one compiled body. Before, every call compiled the whole widget again for the types of its content and handlers, which was 25 MB of the code of one large application. Nothing changes in how they are called or in what they draw. Each container now makes one more indirect call when it composes.
+
 ### A closed dialog, sheet or popover composes nothing inside
 
 `Dialog!`, `Sheet!` and `Popover!` compose their `content` only while `open` is true, as Compose does, so a closed one costs its own node and a popover's anchor. Opening creates the content and closing removes it. **An application must keep state outside the content to have it after closing**: a `remember`, an effect or a handle made inside ends with each close. A text field inside that is focused when the overlay closes is gone before it loses the focus, so its `on_focus_lost` does not run for that close: save in the handler that closes the overlay. A closing dialog or sheet still leaves with its content in the picture. `Menu!` and `Submenu!` compose their entries whether they are open or not, as before.

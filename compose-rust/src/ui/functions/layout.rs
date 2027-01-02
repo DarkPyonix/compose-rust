@@ -4,6 +4,9 @@ use super::{set, set_some};
 use crate::schema::{
     Alignment, Arrangement, HorizontalAlignment, ScrollbarWidth, Snap, SpaceRole, VerticalAlignment,
 };
+use crate::ui::widgets::{
+    ContainerHandlers, FocusAndKeyHandlers, NestedScrollSubscription, PointerSubscription, TearOff,
+};
 use crate::ui::{FocusHandle, Modifier, ScrollState};
 use crate::windows::WindowDragOver;
 use crate::{
@@ -11,6 +14,15 @@ use crate::{
     PointerKinds, TextInput,
 };
 use compose_rust_macros::Composable;
+
+/// A handler without the type of its call site.
+macro_rules! boxed {
+    ($handler:ident $(, $event:ty)?) => {
+        $handler.map(|handler| {
+            std::boxed::Box::new(handler) as std::boxed::Box<dyn FnMut($($event)?)>
+        })
+    };
+}
 
 /// A container that can be a control: the parameters every one of them takes after its
 /// own, and the content.
@@ -37,13 +49,13 @@ macro_rules! container {
     (
         $(#[$doc:meta])*
         $name:ident, tear_off: $tear_off:tt,
-        params: { $($(#[$attr:meta])* $param:ident: $ty:ty,)* },
+        params: { $($(#[$attr:meta])* $param:ident: $ty:ty => $plain:ty,)* },
         apply: |$scope:ident| $apply:block
     ) => {
         container!(@function
             $(#[$doc])*
             $name,
-            params: { $($(#[$attr])* $param: $ty,)* },
+            params: { $($(#[$attr])* $param: $ty => $plain,)* },
             tear_off: $tear_off,
             apply: |$scope| $apply
         );
@@ -51,7 +63,7 @@ macro_rules! container {
     (@function
         $(#[$doc:meta])*
         $name:ident,
-        params: { $($(#[$attr:meta])* $param:ident: $ty:ty,)* },
+        params: { $($(#[$attr:meta])* $param:ident: $ty:ty => $plain:ty,)* },
         tear_off: true,
         apply: |$scope:ident| $apply:block
     ) => {
@@ -85,35 +97,46 @@ macro_rules! container {
             on_window_drag_over: Option<impl FnMut(WindowDragOver) + 'static>,
             #[default(|| {})] content: impl FnOnce(),
         ) {
-            let mut $scope = crate::ui::widgets::$name().modifier(modifier);
-            $apply;
-            if let Some((kinds, handler)) = on_pointer {
-                $scope = $scope.on_pointer(kinds, handler);
-            }
-            if let Some((kinds, handler)) = on_nested_scroll {
-                $scope = $scope.on_nested_scroll(kinds, handler);
-            }
-            set!($scope; focus_handle, tear_off_key);
-            set_some!(
-                $scope;
-                on_click,
-                on_focus_gained,
-                on_focus_lost,
-                on_key_down,
-                on_key_up,
-                on_motion_finished,
-                on_back_requested,
-                on_text_input,
-                text_input_caret,
-                on_window_drag_over,
-            );
-            $scope.content(content);
+            container!(@body $name, { $($param: $plain,)* }, |$scope| $apply);
+            let tear_off_key: Option<&'a str> = tear_off_key.into();
+            let drag_over = boxed!(on_window_drag_over, WindowDragOver);
+            let focus_handle: Option<&'a FocusHandle> = focus_handle.into();
+            let handlers = ContainerHandlers {
+                on_click: boxed!(on_click),
+                pointer: on_pointer.map(|(kinds, handler)| PointerSubscription {
+                    kinds,
+                    handler: std::boxed::Box::new(handler),
+                }),
+                nested_scroll: on_nested_scroll
+                    .map(|(kinds, handler)| NestedScrollSubscription::new(kinds, handler)),
+                focus_and_keys: FocusAndKeyHandlers {
+                    on_focus_gained: boxed!(on_focus_gained),
+                    on_focus_lost: boxed!(on_focus_lost),
+                    on_key_down: boxed!(on_key_down, KeyEvent),
+                    on_key_up: boxed!(on_key_up, KeyEvent),
+                    on_motion_finished: boxed!(on_motion_finished, MotionFinished),
+                    on_back_requested: boxed!(on_back_requested, BackRequested),
+                    on_text_input: boxed!(on_text_input, TextInput),
+                    text_input_caret,
+                    focus_handle: focus_handle.cloned(),
+                },
+                tear_off: (tear_off_key.is_some() || drag_over.is_some()).then(|| TearOff {
+                    key: tear_off_key.map(str::to_owned),
+                    drag_over,
+                }),
+            };
+            let mut content = Some(content);
+            body(modifier, $($param.into(),)* handlers, &mut || {
+                if let Some(content) = content.take() {
+                    content();
+                }
+            });
         }
     };
     (@function
         $(#[$doc:meta])*
         $name:ident,
-        params: { $($(#[$attr:meta])* $param:ident: $ty:ty,)* },
+        params: { $($(#[$attr:meta])* $param:ident: $ty:ty => $plain:ty,)* },
         tear_off: false,
         apply: |$scope:ident| $apply:block
     ) => {
@@ -141,25 +164,48 @@ macro_rules! container {
             on_back_requested: Option<impl FnMut(BackRequested) + 'static>,
             #[default(|| {})] content: impl FnOnce(),
         ) {
+            container!(@body $name, { $($param: $plain,)* }, |$scope| $apply);
+            let focus_handle: Option<&'a FocusHandle> = focus_handle.into();
+            let handlers = ContainerHandlers {
+                on_click: boxed!(on_click),
+                pointer: on_pointer.map(|(kinds, handler)| PointerSubscription {
+                    kinds,
+                    handler: std::boxed::Box::new(handler),
+                }),
+                nested_scroll: on_nested_scroll
+                    .map(|(kinds, handler)| NestedScrollSubscription::new(kinds, handler)),
+                focus_and_keys: FocusAndKeyHandlers {
+                    on_focus_gained: boxed!(on_focus_gained),
+                    on_focus_lost: boxed!(on_focus_lost),
+                    on_key_down: boxed!(on_key_down, KeyEvent),
+                    on_key_up: boxed!(on_key_up, KeyEvent),
+                    on_motion_finished: boxed!(on_motion_finished, MotionFinished),
+                    on_back_requested: boxed!(on_back_requested, BackRequested),
+                    focus_handle: focus_handle.cloned(),
+                    ..FocusAndKeyHandlers::default()
+                },
+                tear_off: None,
+            };
+            let mut content = Some(content);
+            body(modifier, $($param.into(),)* handlers, &mut || {
+                if let Some(content) = content.take() {
+                    content();
+                }
+            });
+        }
+    };
+    // The widget itself. It names no type of the call site, so it is compiled once, and the
+    // public function is only what turns its arguments into these.
+    (@body $name:ident, { $($param:ident: $plain:ty,)* }, |$scope:ident| $apply:block) => {
+        fn body(
+            modifier: Modifier,
+            $($param: $plain,)*
+            handlers: ContainerHandlers,
+            content: &mut dyn FnMut(),
+        ) {
             let mut $scope = crate::ui::widgets::$name().modifier(modifier);
             $apply;
-            if let Some((kinds, handler)) = on_pointer {
-                $scope = $scope.on_pointer(kinds, handler);
-            }
-            if let Some((kinds, handler)) = on_nested_scroll {
-                $scope = $scope.on_nested_scroll(kinds, handler);
-            }
-            set!($scope; focus_handle);
-            set_some!(
-                $scope;
-                on_click,
-                on_focus_gained,
-                on_focus_lost,
-                on_key_down,
-                on_key_up,
-                on_motion_finished,
-                on_back_requested,
-            );
+            $scope = $scope.handlers(handlers);
             $scope.content(content);
         }
     };
@@ -173,17 +219,17 @@ macro_rules! linear {
             $name, tear_off: true,
             params: {
                 #[default(None::<::compose_rust::ui::Arrangement>)]
-                arrangement: impl Into<Option<Arrangement>>,
-                #[default(None::<f32>)] spacing: impl Into<Option<f32>>,
+                arrangement: impl Into<Option<Arrangement>> => Option<Arrangement>,
+                #[default(None::<f32>)] spacing: impl Into<Option<f32>> => Option<f32>,
                 #[default(None::<::compose_rust::ui::SpaceRole>)]
-                space_role: impl Into<Option<SpaceRole>>,
+                space_role: impl Into<Option<SpaceRole>> => Option<SpaceRole>,
                 #[default(None::<::compose_rust::ui::Alignment>)]
-                alignment: impl Into<Option<Alignment>>,
-                #[default(None::<bool>)] intrinsic_size: impl Into<Option<bool>>,
-                #[default(false)] radio_group: bool,
+                alignment: impl Into<Option<Alignment>> => Option<Alignment>,
+                #[default(None::<bool>)] intrinsic_size: impl Into<Option<bool>> => Option<bool>,
+                #[default(false)] radio_group: bool => bool,
             },
             apply: |scope| {
-                set!(scope; arrangement, spacing, space_role, alignment, intrinsic_size);
+                set_some!(scope; arrangement, spacing, space_role, alignment, intrinsic_size);
                 scope = scope.radio_group(radio_group);
             }
         }
@@ -219,10 +265,10 @@ container! {
     Box, tear_off: true,
     params: {
         #[default(None::<::compose_rust::ui::Alignment>)]
-        alignment: impl Into<Option<Alignment>>,
+        alignment: impl Into<Option<Alignment>> => Option<Alignment>,
     },
     apply: |scope| {
-        set!(scope; alignment);
+        set_some!(scope; alignment);
     }
 }
 
@@ -234,12 +280,12 @@ macro_rules! scroll {
             $name, tear_off: false,
             params: {
                 #[default(None::<&::compose_rust::ui::ScrollState>)]
-                scroll_state: impl Into<Option<&'a ScrollState>>,
-                #[default(::compose_rust::ui::Snap::None)] snap: Snap,
-                #[default(::compose_rust::ui::ScrollbarWidth::Auto)] scrollbar: ScrollbarWidth,
+                scroll_state: impl Into<Option<&'a ScrollState>> => Option<&ScrollState>,
+                #[default(::compose_rust::ui::Snap::None)] snap: Snap => Snap,
+                #[default(::compose_rust::ui::ScrollbarWidth::Auto)] scrollbar: ScrollbarWidth => ScrollbarWidth,
             },
             apply: |scope| {
-                set!(scope; scroll_state);
+                set_some!(scope; scroll_state);
                 scope = scope.snap(snap);
                 scope = scope.scrollbar(scrollbar);
             }
