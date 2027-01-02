@@ -40,7 +40,10 @@ class WebScreenProbeActivity : Activity() {
 
     /** What the page was kept from: the address, whether in a new window, whether the user asked. */
     private val blocked = ArrayList<Triple<String, Boolean, Boolean>>()
-    private val server = PageServer()
+
+    /** Another port of this device: a frame may be there only when a screen says so. */
+    private val neighbour = PageServer()
+    private val server = PageServer("http://127.0.0.1:${neighbour.port}")
     private var taps = 0
 
     private fun log(line: String) = Log.i(TAG, "web screen probe: $line")
@@ -73,6 +76,7 @@ class WebScreenProbeActivity : Activity() {
             }
             log(if (failures.isEmpty()) "ok" else "${failures.size} failed")
             server.close()
+            neighbour.close()
         }
     }
 
@@ -99,11 +103,12 @@ class WebScreenProbeActivity : Activity() {
         return longest
     }
 
-    private fun open() = WebScreens.open("http://127.0.0.1:${server.port}/", listOf("http://127.0.0.1:${server.port}"), true, "Probe page")
+    private fun open(frames: List<String> = emptyList()) =
+        WebScreens.open("http://127.0.0.1:${server.port}/", listOf("http://127.0.0.1:${server.port}"), frames, true, "Probe page")
 
-    private suspend fun openAndWait(): Boolean {
+    private suspend fun openAndWait(frames: List<String> = emptyList()): Boolean {
         val before = server.count("/")
-        return open() == WEB_SCREEN_OPENED && waitUntil { server.count("/") > before && server.alive() }
+        return open(frames) == WEB_SCREEN_OPENED && waitUntil { server.count("/") > before && server.alive() }
     }
 
     private val manager get() = getSystemService(ActivityManager::class.java)
@@ -201,6 +206,8 @@ class WebScreenProbeActivity : Activity() {
         check(reports == listOf(WEB_SCREEN_CLOSED_BACK), "fr92_android_web_screen_reports_back_and_close: once ($reports)")
         checkNoWebViewHere("after a screen is closed")
 
+        framesCases()
+
         reports.clear()
         check(openAndWait(), "a screen opens again")
         webProcess()?.let(Process::killProcess)
@@ -221,8 +228,40 @@ class WebScreenProbeActivity : Activity() {
         checkNoWebViewHere("at the end")
     }
 
-    /** Serves the page, and keeps what was asked of it. */
-    private class PageServer {
+    /** Frames on the neighbour's port: stopped by a screen that does not name it, and open in one that does. */
+    private suspend fun framesCases() {
+        val name = "fr92_android_web_screen_allows_named_frames"
+        suspend fun told(order: String) {
+            server.tell(order)
+            check(waitUntil { server.told() }, "the page hears \"$order\"")
+            delay(1500)
+        }
+        check(openAndWait(), "a screen opens without named frames")
+        told("neighbour-frame")
+        check(neighbour.count("/framed") == 0, "$name: one that is not named stays closed")
+        WebScreens.close()
+        check(waitUntil { activityCount() == 1 }, "that screen ends")
+
+        check(openAndWait(listOf("http://127.0.0.1:*")), "a screen opens with named frames")
+        val loads = server.count("/")
+        reports.clear()
+        blocked.clear()
+        told("neighbour-frame")
+        check(neighbour.count("/framed") == 1, "$name: the frame loads (${neighbour.count("/framed")})")
+        told("frame")
+        told("neighbour-frame-redirect")
+        check(server.outside() == 0 && neighbour.outside() == 0, "$name: others stay closed, redirected or not")
+        check(blocked.isEmpty(), "$name: and are not told ($blocked)")
+        told("neighbour-page")
+        check(neighbour.count("/framed") == 1, "$name: the page itself does not go there")
+        check(blocked == listOf(Triple(server.neighbour + "/framed", false, false)), "$name: and that is told ($blocked)")
+        check(waitUntil { server.alive() } && server.count("/") == loads && reports.isEmpty(), "$name: the page is as it was ($reports)")
+        WebScreens.close()
+        check(waitUntil { activityCount() == 1 }, "the screen with named frames ends")
+    }
+
+    /** Serves the page, and keeps what was asked of it. [neighbour] is the origin of another one. */
+    private class PageServer(val neighbour: String = "") {
         private val socket = ServerSocket().apply { bind(InetSocketAddress("0.0.0.0", 0)) }
         val port: Int = socket.localPort
 
@@ -277,6 +316,10 @@ class WebScreenProbeActivity : Activity() {
                     beat = System.currentTimeMillis() to path.substringAfter("at=")
                     reply(client, "200 OK", orders.poll().orEmpty())
                 }
+                path == "/framed" -> {
+                    requests += path
+                    reply(client, "200 OK", "framed")
+                }
                 path == "/away" -> reply(client, "302 Found", "", "Location: $outside\r\n")
                 path == "/" || path == "/second" -> {
                     requests += path
@@ -306,6 +349,9 @@ class WebScreenProbeActivity : Activity() {
               'window': () => { window.open('$outside') },
               'frame': () => frame('$outside'),
               'frame-redirect': () => frame('/away'),
+              'neighbour-frame': () => frame('$neighbour/framed'),
+              'neighbour-frame-redirect': () => frame('$neighbour/away'),
+              'neighbour-page': () => { location.href = '$neighbour/framed' },
               'form-redirect': () => { const f = document.createElement('form'); f.method = 'post'; f.action = '/away'; document.body.append(f); f.submit() },
               'frame-form-redirect': () => {
                 const inside = document.createElement('iframe'); inside.name = 'inside'; document.body.append(inside)

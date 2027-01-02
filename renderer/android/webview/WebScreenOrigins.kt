@@ -7,10 +7,16 @@ import java.util.Locale
  * only, none but the ones on this device.
  *
  * The Host checks the address it opens with the same rules. They are repeated here because a
- * page moves on its own, in a process the Host is not in. Nothing here names Android's web
+ * page moves on its own, in a process the Host is not in. What frames may be at besides is only
+ * matched here: the Host has read each of them, and refuses the ones that are too wide. Nothing here names Android's web
  * view, so the application's own process can use it.
  */
-internal class WebScreenOrigins(origins: List<String>, private val loopbackOnly: Boolean) {
+internal class WebScreenOrigins(
+    origins: List<String>,
+    private val loopbackOnly: Boolean,
+    /** An origin, `https://*.` and a host, or an address of this device and `:*` for its ports. */
+    private val frames: List<String> = emptyList(),
+) {
     private val allowed = origins.mapNotNull(::webOrigin).toSet()
 
     /** Whether the page may be at [address]. */
@@ -18,6 +24,27 @@ internal class WebScreenOrigins(origins: List<String>, private val loopbackOnly:
         val origin = webOrigin(address) ?: return false
         return origin in allowed && (!loopbackOnly || isLoopback(origin))
     }
+
+    /** Whether a frame inside the page may be at [address]. */
+    fun allowsFrame(address: String): Boolean {
+        if (allows(address)) return true
+        val origin = webOrigin(address) ?: return false
+        return frames.any { named ->
+            when {
+                named.endsWith(":*") -> named.removeSuffix(":*").let { origin == it || origin.startsWith("$it:") }
+                "://*." in named -> {
+                    val scheme = named.substringBefore("*")
+                    // With its dot, so that neither the host itself nor one that only ends like it fits.
+                    val below = named.substringAfter("*")
+                    origin.startsWith(scheme) && origin.endsWith(below) && origin.length > scheme.length + below.length
+                }
+                else -> origin == named
+            }
+        }
+    }
+
+    /** What a frame may be at besides the page's own origin, as a content security policy names it. */
+    fun allFrames(): List<String> = all() + frames
 
     /** Every origin the page may be at. */
     fun all(): List<String> = allowed.filter(::allows)

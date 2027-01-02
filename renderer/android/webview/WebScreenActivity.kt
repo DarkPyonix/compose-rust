@@ -95,6 +95,7 @@ class WebScreenActivity : ComponentActivity() {
         origins = WebScreenOrigins(
             intent.getStringArrayExtra(WebScreenLink.EXTRA_ORIGINS)?.toList().orEmpty(),
             intent.getBooleanExtra(WebScreenLink.EXTRA_LOOPBACK_ONLY, true),
+            intent.getStringArrayExtra(WebScreenLink.EXTRA_FRAMES)?.toList().orEmpty(),
         )
         nameTask(intent.getStringExtra(WebScreenLink.EXTRA_TITLE).orEmpty())
         val root = FrameLayout(this)
@@ -259,8 +260,9 @@ class WebScreenActivity : ComponentActivity() {
      * have frames from there as its own origin, and another page may not.
      */
     private fun frameRule(): String {
-        val places = (listOf("'self'") + origins.all().filterNot { '[' in it }).joinToString(" ")
-        val policy = "frame-src $places ${LOCAL_SCHEMES.joinToString(" ")}; form-action $places"
+        fun places(named: List<String>) = (listOf("'self'") + named.filterNot { '[' in it }).joinToString(" ")
+        val policy = "frame-src ${places(origins.allFrames())} ${LOCAL_SCHEMES.joinToString(" ")}; " +
+            "form-action ${places(origins.all())}"
         return """
             (() => {
               const html = 'http://www.w3.org/1999/xhtml'
@@ -353,7 +355,7 @@ class WebScreenActivity : ComponentActivity() {
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             val address = request?.url?.toString() ?: return true
-            if (origins.allows(address)) return false
+            if (mayBe(request, address)) return false
             // What a frame is given in place of an address: nothing, or text the page made.
             if (!request.isForMainFrame && LOCAL_SCHEMES.any(address::startsWith)) return false
             refused(address)
@@ -367,10 +369,14 @@ class WebScreenActivity : ComponentActivity() {
             if (request.isForMainFrame) sendsForm = request.method == "POST"
             if (!request.isForMainFrame && !opensAFrame(request)) return null
             val address = request.url.toString()
-            if (origins.allows(address)) return null
+            if (mayBe(request, address)) return null
             refused(address)
             return noContent()
         }
+
+        /** Whether what [request] is for, the page or a frame in it, may be at [address]. */
+        private fun mayBe(request: WebResourceRequest, address: String): Boolean =
+            if (request.isForMainFrame) origins.allows(address) else origins.allowsFrame(address)
 
         /** Whether a request inside the page is for a document of a frame, by what it accepts. */
         private fun opensAFrame(request: WebResourceRequest): Boolean =

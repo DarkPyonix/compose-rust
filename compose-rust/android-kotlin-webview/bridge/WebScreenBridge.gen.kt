@@ -33,10 +33,10 @@ external fun nativeWebScreenBlocked(url: String, newWindow: Boolean, byUser: Boo
 
 /**
  * Called by the Host through JNI to show [url], or to bring the open screen to the front.
- * [allowedOrigins] has one origin on each line.
+ * [allowedOrigins], and [frameOrigins] for frames alone, have one on each line.
  */
-fun onWebScreenOpen(url: String, allowedOrigins: String, loopbackOnly: Boolean, title: String): Int =
-    WebScreens.open(url, allowedOrigins.lines(), loopbackOnly, title)
+fun onWebScreenOpen(url: String, allowedOrigins: String, frameOrigins: String, loopbackOnly: Boolean, title: String): Int =
+    WebScreens.open(url, allowedOrigins.lines(), frameOrigins.lines().filter(String::isNotEmpty), loopbackOnly, title)
 
 /** Called by the Host through JNI to close the open screen. */
 fun onWebScreenClose() = WebScreens.close()

@@ -301,9 +301,13 @@ fn fr92_generated_web_screen_shims_are_current_and_agree() {
     ));
     assert!(rust.contains("\"onWebScreenOpen\""));
     assert!(kotlin.contains(
-        "fun onWebScreenOpen(url: String, allowedOrigins: String, loopbackOnly: Boolean, title: String): Int"
+        "fun onWebScreenOpen(url: String, allowedOrigins: String, frameOrigins: String, loopbackOnly: Boolean, title: String): Int"
     ));
-    assert!(rust.contains("(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I"));
+    assert!(
+        rust.contains(
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I"
+        )
+    );
     assert!(rust.contains("\"onWebScreenClose\""));
     assert!(kotlin.contains("fun onWebScreenClose()"));
     // An application without web content has neither class, so nothing may look for one.

@@ -30,7 +30,7 @@ pub(crate) fn resolve(env: &mut JNIEnv<'_>) -> jni::errors::Result<()> {
     let open = env.get_static_method_id(
         &class,
         "onWebScreenOpen",
-        "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I",
     )?;
     let close = env.get_static_method_id(&class, "onWebScreenClose", "()V")?;
     let _ = UPCALLS.set(Upcalls {
@@ -42,9 +42,16 @@ pub(crate) fn resolve(env: &mut JNIEnv<'_>) -> jni::errors::Result<()> {
     Ok(())
 }
 
-/// Shows `url`, or brings the open screen to the front. `allowed_origins` has one origin on
-/// each line. Answers with one of the `WEB_SCREEN_*` numbers.
-pub(crate) fn open(url: &str, allowed_origins: &str, loopback_only: bool, title: &str) -> jint {
+/// Shows `url`, or brings the open screen to the front. `allowed_origins`, and
+/// `frame_origins` for frames alone, have one on each line. Answers with one of the
+/// `WEB_SCREEN_*` numbers.
+pub(crate) fn open(
+    url: &str,
+    allowed_origins: &str,
+    frame_origins: &str,
+    loopback_only: bool,
+    title: &str,
+) -> jint {
     let Some(upcalls) = UPCALLS.get() else {
         return WEB_SCREEN_REFUSED;
     };
@@ -55,16 +62,18 @@ pub(crate) fn open(url: &str, allowed_origins: &str, loopback_only: bool, title:
     let answer = env.with_local_frame(8, |env| -> jni::errors::Result<jint> {
         let url = JObject::from(env.new_string(url)?);
         let allowed_origins = JObject::from(env.new_string(allowed_origins)?);
+        let frame_origins = JObject::from(env.new_string(frame_origins)?);
         let title = JObject::from(env.new_string(title)?);
         let arguments = [
             JValue::Object(&url).as_jni(),
             JValue::Object(&allowed_origins).as_jni(),
+            JValue::Object(&frame_origins).as_jni(),
             JValue::Bool(u8::from(loopback_only)).as_jni(),
             JValue::Object(&title).as_jni(),
         ];
         // SAFETY: the method id was resolved on this class for the signature
-        // `(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I`, and the arguments
-        // match it.
+        // `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I`, and
+        // the arguments match it.
         unsafe {
             env.call_static_method_unchecked(
                 <&JClass>::from(upcalls.class.as_obj()),

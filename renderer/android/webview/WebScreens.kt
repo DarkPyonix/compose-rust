@@ -44,6 +44,7 @@ internal object WebScreenLink {
     const val EXTRA_TOKEN = "compose-rust.web-screen.token"
     const val EXTRA_URL = "compose-rust.web-screen.url"
     const val EXTRA_ORIGINS = "compose-rust.web-screen.origins"
+    const val EXTRA_FRAMES = "compose-rust.web-screen.frames"
     const val EXTRA_LOOPBACK_ONLY = "compose-rust.web-screen.loopback-only"
     const val EXTRA_TITLE = "compose-rust.web-screen.title"
     const val BINDER = "binder"
@@ -101,14 +102,20 @@ internal object WebScreens {
         session?.takeIf { it.opener == null }?.opener = activity
     }
 
-    fun open(url: String, allowedOrigins: List<String>, loopbackOnly: Boolean, title: String): Int {
+    fun open(
+        url: String,
+        allowedOrigins: List<String>,
+        frameOrigins: List<String>,
+        loopbackOnly: Boolean,
+        title: String,
+    ): Int {
         if (Looper.myLooper() != Looper.getMainLooper()) return WEB_SCREEN_OFF_UI_THREAD
         val from = activities.lastOrNull() ?: return WEB_SCREEN_NO_ACTIVITY
         val current = session
         if (current != null) {
             return if (current.show(from)) WEB_SCREEN_OPENED else WEB_SCREEN_REFUSED
         }
-        val created = Session(from, url, allowedOrigins, loopbackOnly, title)
+        val created = Session(from, url, allowedOrigins, frameOrigins, loopbackOnly, title)
         if (!created.show(from)) return WEB_SCREEN_REFUSED
         session = created
         return WEB_SCREEN_OPENED
@@ -123,6 +130,7 @@ internal object WebScreens {
         var opener: Activity?,
         private val url: String,
         private val allowedOrigins: List<String>,
+        private val frameOrigins: List<String>,
         private val loopbackOnly: Boolean,
         private val title: String,
     ) {
@@ -150,6 +158,7 @@ internal object WebScreens {
                 .putExtra(WebScreenLink.EXTRA_TOKEN, token)
                 .putExtra(WebScreenLink.EXTRA_URL, url)
                 .putExtra(WebScreenLink.EXTRA_ORIGINS, allowedOrigins.toTypedArray())
+                .putExtra(WebScreenLink.EXTRA_FRAMES, frameOrigins.toTypedArray())
                 .putExtra(WebScreenLink.EXTRA_LOOPBACK_ONLY, loopbackOnly)
                 .putExtra(WebScreenLink.EXTRA_TITLE, title)
             // A screen that is there comes forward as it is, with its page. One that never

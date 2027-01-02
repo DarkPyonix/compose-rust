@@ -47,6 +47,7 @@ use tests::platform;
 pub struct WebScreen {
     url: String,
     allowed_origins: Vec<String>,
+    frame_origins: Vec<String>,
     loopback_only: bool,
     title: String,
 }
@@ -61,6 +62,7 @@ impl WebScreen {
         Self {
             url: url.into(),
             allowed_origins: Vec::new(),
+            frame_origins: Vec::new(),
             loopback_only: true,
             title: String::new(),
         }
@@ -73,6 +75,25 @@ impl WebScreen {
     /// even when it is named here.
     pub fn allow_origin(mut self, origin: impl Into<String>) -> Self {
         self.allowed_origins.push(origin.into());
+        self
+    }
+
+    /// Lets a frame inside the page be at `origin` as well, and nothing else: the page itself
+    /// does not move there, and sends no form there. Without this a frame is held to the
+    /// origins of the page.
+    ///
+    /// Takes one origin (`https://example.com`), every host below one
+    /// (`https://*.example.com`, which leaves out `example.com` itself), or every port of this
+    /// device (`http://127.0.0.1:*`, `http://localhost:*`). Anything else is refused when the
+    /// screen opens, with [`WebScreenError::OriginNotAllowed`]: an `http` origin that is not on
+    /// this device, and a name many owners share, such as `https://*.com` and
+    /// `https://*.co.uk`. A name its owner gives out to others, as a hosting service does, is
+    /// not known from its looks: name one below it instead.
+    ///
+    /// A frame named here opens while the screen is loopback only, too. What is in it is held
+    /// to the same rules: its own frames are at its own origin or at one that is allowed.
+    pub fn allow_frame_origin(mut self, origin: impl Into<String>) -> Self {
+        self.frame_origins.push(origin.into());
         self
     }
 
@@ -106,6 +127,19 @@ impl WebScreen {
         }
         Ok(origins)
     }
+
+    /// What frames may be at besides, each in the form a content security policy has for it.
+    fn frames(&self) -> Result<Vec<String>, WebScreenError> {
+        let mut frames = Vec::new();
+        for named in &self.frame_origins {
+            let frame = frame_origin(named)
+                .ok_or_else(|| WebScreenError::OriginNotAllowed(named.clone()))?;
+            if !frames.contains(&frame) {
+                frames.push(frame);
+            }
+        }
+        Ok(frames)
+    }
 }
 
 /// Why a web screen did not open.
@@ -115,7 +149,8 @@ pub enum WebScreenError {
     /// The address, or an origin named beside it, is not an `http` or `https` address this can
     /// read. Holds what was given.
     InvalidAddress(String),
-    /// The screen is loopback only and its address is not on this device. Holds the origin.
+    /// The screen is loopback only and its address is not on this device, or a frame was
+    /// allowed in a form that is not taken. Holds the origin.
     OriginNotAllowed(String),
     /// No Activity of the application is there to open it from: the application has none on
     /// screen or in the background.
@@ -134,8 +169,9 @@ impl fmt::Display for WebScreenError {
             }
             Self::OriginNotAllowed(origin) => write!(
                 f,
-                "{origin} is not on this device, and the screen only takes 127.0.0.1, [::1] and \
-                 localhost unless loopback_only(false) is set"
+                "{origin} is not allowed: a page is at 127.0.0.1, [::1] or localhost unless \
+                 loopback_only(false) is set, and a frame at an https origin, at \
+                 https://*.example.com or at http://127.0.0.1:*"
             ),
             Self::NoActivity => {
                 f.write_str("the application has no Activity to open the web screen from")
@@ -278,10 +314,12 @@ thread_local! {
 /// handle, and the page stays where it is.
 pub fn open_web_screen(screen: WebScreen) -> Result<WebScreenHandle, WebScreenError> {
     let origins = screen.origins()?;
+    let frames = screen.frames()?;
     // The platform keeps one screen as well, so an open one is brought forward by the same call.
     match platform::open(
         &screen.url,
         &origins.join("\n"),
+        &frames.join("\n"),
         screen.loopback_only,
         &screen.title,
     ) {
@@ -455,6 +493,66 @@ impl Origin {
     }
 }
 
+/// Reads what [`WebScreen::allow_frame_origin`] was given, or `None` when it is not one of its
+/// forms.
+///
+/// What comes out goes into the page's content security policy, so the host is letters, digits,
+/// dots and hyphens and nothing else.
+fn frame_origin(named: &str) -> Option<String> {
+    if let Some(base) = named.strip_suffix(":*") {
+        let origin = Origin::of(base)?;
+        // Nothing but the scheme and the host: a port or a path there is a mistake.
+        let host = base.split_once("://")?.1;
+        let plain = origin.loopback && !host.contains([':', '/', '?', '#']);
+        return plain.then(|| format!("{}:*", origin.text));
+    }
+    let Some((scheme, below)) = named.split_once("://*.") else {
+        let origin = Origin::of(named)?;
+        let known = host_labels(&origin.text).is_some();
+        return (known && (origin.loopback || origin.text.starts_with("https://")))
+            .then_some(origin.text);
+    };
+    if !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let origin = Origin::of(&format!("https://{below}"))?;
+    let labels = host_labels(&origin.text)?;
+    if labels.len() < 2 || shared_name(&labels) {
+        return None;
+    }
+    Some(origin.text.replacen("://", "://*.", 1))
+}
+
+/// The parts of the host of an origin, or `None` when it is not a host name or an IPv4 address.
+fn host_labels(origin: &str) -> Option<Vec<&str>> {
+    let authority = origin.split_once("://")?.1;
+    let host = authority.split(':').next()?;
+    let labels: Vec<&str> = host.split('.').collect();
+    labels
+        .iter()
+        .all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .then_some(labels)
+}
+
+/// Whether a name is one under which a country's registry gives names to anybody, such as
+/// `co.uk` and `or.kr`, or is no name at all but the end of an address (`0.0.1`).
+fn shared_name(labels: &[&str]) -> bool {
+    const SECOND: [&str; 17] = [
+        "ac", "co", "com", "edu", "go", "gob", "gov", "gub", "mil", "ne", "net", "nom", "or",
+        "org", "re", "sch", "web",
+    ];
+    let last = labels[labels.len() - 1];
+    last.bytes().all(|b| b.is_ascii_digit())
+        || (labels.len() == 2 && last.len() == 2 && SECOND.contains(&labels[0]))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -469,9 +567,17 @@ pub(crate) mod tests {
             pub(crate) static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         }
 
-        pub(crate) fn open(url: &str, origins: &str, loopback_only: bool, title: &str) -> i32 {
+        pub(crate) fn open(
+            url: &str,
+            origins: &str,
+            frames: &str,
+            loopback_only: bool,
+            title: &str,
+        ) -> i32 {
             CALLS.with_borrow_mut(|calls| {
-                calls.push(format!("open {url} [{origins}] {loopback_only} {title}"))
+                calls.push(format!(
+                    "open {url} [{origins}] [{frames}] {loopback_only} {title}"
+                ))
             });
             ANSWER.get()
         }
@@ -577,11 +683,73 @@ pub(crate) mod tests {
         assert_eq!(
             calls(),
             [
-                "open http://127.0.0.1:8080/ide [http://127.0.0.1:8080\nhttp://127.0.0.1:9000] true Editor"
+                "open http://127.0.0.1:8080/ide [http://127.0.0.1:8080\nhttp://127.0.0.1:9000] [] true Editor"
             ]
         );
         closed(WEB_SCREEN_CLOSED_BACK);
         deliver_news();
+    }
+
+    #[test]
+    fn fr92_a_web_screen_takes_origins_for_frames_alone() {
+        let screen = WebScreen::new("http://127.0.0.1:8080/")
+            .allow_frame_origin("https://*.VSCode-cdn.net")
+            .allow_frame_origin("https://example.com/")
+            .allow_frame_origin("http://127.0.0.1:*")
+            .allow_frame_origin("http://localhost:9000")
+            .allow_frame_origin("https://*.a.example.com:8443")
+            .allow_frame_origin("https://example.com");
+        assert!(open_web_screen(screen).is_ok());
+        assert_eq!(
+            calls(),
+            [
+                "open http://127.0.0.1:8080/ [http://127.0.0.1:8080] [https://*.vscode-cdn.net\n\
+              https://example.com\nhttp://127.0.0.1:*\nhttp://localhost:9000\n\
+              https://*.a.example.com:8443] true "
+            ]
+        );
+        closed(WEB_SCREEN_CLOSED_BACK);
+        deliver_news();
+    }
+
+    #[test]
+    fn fr92_a_web_screen_refuses_wide_origins_for_frames() {
+        for named in [
+            "*",
+            "https://*",
+            "https://*.",
+            "https://*.com",
+            "https://*.com.",
+            "https://*.co.uk",
+            "https://*.or.kr",
+            "https://*.0.0.1",
+            "https://*.*.example.com",
+            "https://a.*.example.com",
+            "https://a*.example.com",
+            "https://*example.com",
+            "https://*.example.com:*",
+            "https://example.com:*",
+            "http://*.example.com",
+            "http://example.com",
+            "http://127.0.0.1:80:*",
+            "http://127.0.0.1:9000:*",
+            "http://127.0.0.1/:*",
+            "http://[::1]:*",
+            "http://[::1]:9000",
+            "https://*.example.com; script-src *",
+            "https://a;b.example.com",
+            "https://a\"b.example.com",
+            "https://-a.example.com",
+            "https://me@example.com",
+            "data:",
+            "",
+        ] {
+            assert_eq!(
+                open_web_screen(WebScreen::new("http://localhost/").allow_frame_origin(named)),
+                Err(WebScreenError::OriginNotAllowed(named.to_owned()))
+            );
+        }
+        assert_eq!(calls(), Vec::<String>::new(), "nothing was started");
     }
 
     #[test]

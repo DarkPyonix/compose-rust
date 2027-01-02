@@ -64,4 +64,43 @@ class WebScreenOriginsTest {
         assertFalse(here.allows("https://example.com/"))
         assertTrue(WebScreenOrigins(named, loopbackOnly = false).allows("https://example.com/"))
     }
+
+    @Test
+    fun fr92_web_screen_frames_may_be_where_the_page_may_not() {
+        val origins = WebScreenOrigins(
+            listOf("http://127.0.0.1:8080"),
+            loopbackOnly = true,
+            frames = listOf("https://*.vscode-cdn.net", "https://example.com", "http://localhost:*"),
+        )
+        for (address in listOf(
+            "http://127.0.0.1:8080/",
+            "https://a1b2.vscode-cdn.net/index.html?id=1",
+            "https://a.b.VSCODE-cdn.net/",
+            "https://example.com/page",
+            "http://localhost/",
+            "http://localhost:9000/",
+        )) {
+            assertTrue(origins.allowsFrame(address), address)
+        }
+        for (address in listOf(
+            "https://vscode-cdn.net/",
+            "https://.vscode-cdn.net/",
+            "https://evilvscode-cdn.net/",
+            "https://a.vscode-cdn.net.example.org/",
+            "https://a.vscode-cdn.net:8443/",
+            "http://a.vscode-cdn.net/",
+            "https://example.org/#.vscode-cdn.net",
+            "https://a.example.com/",
+            "http://localhost.example.org/",
+            "https://localhost:9000/",
+            "http://127.0.0.1:9000/",
+        )) {
+            assertFalse(origins.allowsFrame(address), address)
+        }
+        // The page itself goes to none of them.
+        for (address in listOf("https://a1b2.vscode-cdn.net/", "https://example.com/", "http://localhost:9000/")) {
+            assertFalse(origins.allows(address), address)
+        }
+        assertFalse(WebScreenOrigins(listOf("http://127.0.0.1:8080"), loopbackOnly = true).allowsFrame("https://example.com/"))
+    }
 }
