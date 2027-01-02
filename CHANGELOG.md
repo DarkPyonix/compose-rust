@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A text works out its narrowest width only when a parent asks
+
+Every `Text` resolved its string a second time and built a second set of paragraph intrinsics to know its longest word, though most texts are laid out without anyone asking for it. The width is now worked out when a parent asks, kept, and worked out again when the text, its font or the theme changes.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
