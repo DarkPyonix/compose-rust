@@ -33,12 +33,13 @@ the same commit on Linux and Windows, starts it three times on each, reads its m
 60 seconds after each start, and closes it by its process id. The job summary has the median
 of the three for each reading; the `memory-report-<os>` artifact has every sample.
 
-| System | Metric | Read from | For reference |
-| --- | --- | --- | --- |
-| Linux (ubuntu-latest, under Xvfb) | PSS | `/proc/<pid>/smaps_rollup` | RSS from `/proc/<pid>/status` |
-| Windows (windows-latest) | private working set | the `\Process(<name>)\Working Set - Private` counter, or `PrivateMemorySize64` when the counter cannot be read (the summary says which) | working set |
+| System | Values | Read with |
+| --- | --- | --- |
+| Linux (ubuntu-latest, under Xvfb) | PSS, with RSS for reference | `.github/scripts/blank-window-memory.sh` and `.github/scripts/blank-window-memory-summary.py` |
+| Windows (windows-latest) | working set, private working set, private bytes, shared, GPU dedicated and GPU shared, of every process the application started, judged by the largest | `renderer/desktop/scripts/measure-memory.ps1` |
+
+On Windows the report also measures the `conversation` fixture beside this one, which has an
+application's worth of content, and divides its memory by who holds it.
 
 The report fails nothing on a number. It fails when the window does not come up or no reading
-could be made. The scripts are `.github/scripts/blank-window-memory.sh` (Linux),
-`.github/scripts/blank-window-memory.ps1` (Windows) and
-`.github/scripts/blank-window-memory-summary.py`, which writes the table.
+could be made.

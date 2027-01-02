@@ -133,6 +133,9 @@ internal class Win32Window private constructor(
     /** Where the scene's own work runs: here, on the thread that draws, once a frame. */
     private val work = FrameDispatcher()
 
+    /** Who holds this process's memory, where a measurement asked for it. */
+    private val memoryReport = MemoryReport.ofProcess(context)
+
     /**
      * Whether the window is the active one. A window on its own starts from
      * whether it is active and follows the activations it reports, read once a turn in [run];
@@ -335,6 +338,7 @@ internal class Win32Window private constructor(
         WindowsMediaSession.poll()
         work.runPending()
         if (DrawBench.due()) DrawBench.run(frames, context) { nanos }
+        memoryReport?.turn()
         if (ResizeMetrics.due()) {
             ResizeMetrics.run(
                 phase = { name ->
@@ -406,6 +410,7 @@ internal class Win32Window private constructor(
         select()
         drew = false
         work.runPending()
+        memoryReport?.turn()
         applyPointerCancel()
         WindowsMediaSession.poll()
         // The window manager sets [focused] for a window of several.

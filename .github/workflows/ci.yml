@@ -187,6 +187,44 @@ jobs:
     needs: [plan, windows_static_kit]
     uses: ./.github/workflows/test-memory-report.yml
     secrets: inherit
+  # The renderer of #1456 (limits on the Skia cache and the heap), built and
+  # measured beside this branch's own, on the same kind of runner and in the same run.
+  windows_static_kit_limits:
+    if: needs.plan.outputs.test_memory_report == 'true'
+    needs: plan
+    uses: ./.github/workflows/windows-static.yml
+    with:
+      part: kit
+      variant: limits
+      ref: 3adf2d52d72b33afe74ed9d0f581aafb4e164eca
+    secrets: inherit
+  test_memory_report_limits:
+    if: needs.plan.outputs.test_memory_report == 'true'
+    needs: [plan, windows_static_kit_limits]
+    uses: ./.github/workflows/test-memory-report.yml
+    with:
+      variant: limits
+      ref: 3adf2d52d72b33afe74ed9d0f581aafb4e164eca
+    secrets: inherit
+  # The renderer of #1463 (the same, and one Direct3D 11 device with buffers of the window's size), built and
+  # measured beside this branch's own, on the same kind of runner and in the same run.
+  windows_static_kit_one_device:
+    if: needs.plan.outputs.test_memory_report == 'true'
+    needs: plan
+    uses: ./.github/workflows/windows-static.yml
+    with:
+      part: kit
+      variant: one-device
+      ref: 2d47b9049075c6bdea6aa4ac170d8d5885542c27
+    secrets: inherit
+  test_memory_report_one_device:
+    if: needs.plan.outputs.test_memory_report == 'true'
+    needs: [plan, windows_static_kit_one_device]
+    uses: ./.github/workflows/test-memory-report.yml
+    with:
+      variant: one-device
+      ref: 2d47b9049075c6bdea6aa4ac170d8d5885542c27
+    secrets: inherit
   # The renderers for this commit's schema, uploaded to the renderer-dev release. It
   # publishes, so only a dispatch that names it runs it; all does not. It builds every
   # renderer itself, so it takes nothing from windows_static_kit.

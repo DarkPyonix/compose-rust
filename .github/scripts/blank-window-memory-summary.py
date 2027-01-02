@@ -2,8 +2,7 @@
 
 Usage: python -I blank-window-memory-summary.py <samples.json> [title]
 
-<samples.json> is what blank-window-memory.sh (Linux) or blank-window-memory.ps1 (Windows)
-wrote: the system, the metric the report is about, the columns to show, and every reading,
+<samples.json> is what blank-window-memory.sh wrote on Linux: the system, the metric the report is about, the columns to show, and every reading,
 each with the launch it came from and how many seconds after that start it was taken.
 
 Prints a markdown table on standard output: one row per reading time and column, with the
@@ -37,10 +36,7 @@ def mb(kb):
 def summarize(report, title):
     samples = report.get("samples", [])
     metric = report["metric"]
-    # Each column is [key, label] or {"key": ..., "label": ...}: the second is what
-    # PowerShell's ConvertTo-Json writes without surprises.
-    columns = [(c["key"], c["label"]) if isinstance(c, dict) else (c[0], c[1])
-               for c in (report.get("columns") or [[metric, metric]])]
+    columns = report.get("columns") or [[metric, metric]]
     readings = report.get("readings_s") or sorted({s["at_s"] for s in samples})
     launches = report.get("launches", len({s["launch"] for s in samples}))
 

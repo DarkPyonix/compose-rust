@@ -11,10 +11,13 @@
 #   linux    PSS from /proc/<pid>/smaps_rollup (RSS beside it for reference), under Xvfb.
 #            Xvfb has no graphics card, so GL is Mesa's software rasteriser and there is no
 #            driver memory to count; a desktop with a GPU reads differently.
-#   windows  the private working set from the \Process(<name>)\Working Set - Private
-#            counter, or PrivateMemorySize64 where the counter cannot be read (the summary
-#            says which), with the working set beside it. The runner draws with WARP on the
-#            Basic Render Driver at 100% display scale.
+#   windows  the blank window and compose-rust/tests/fixtures/conversation (a long conversation
+#            with code, pictures and two scripts, read through once), each with the working
+#            set, the private working set, private bytes, shared memory and the graphics
+#            card's, over every process the application started, judged by the largest. The
+#            conversation is also read after five minutes at rest, and divided: without one
+#            part of its content at a time, and with the renderer's caches let go of one
+#            after another. The runner draws with WARP, so no graphics driver is counted.
 #
 # A job fails only when the window does not come up (the process is gone at its first
 # reading) or no reading could be made, because a report of nothing must not read as a pass.
@@ -30,7 +33,18 @@
 name: Memory report
 
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      variant:
+        # Another version of the renderer built and measured beside this branch's, and the
+        # commit it is at. Its artifacts carry the name.
+        description: The name of the version
+        type: string
+        default: ''
+      ref:
+        description: The commit to build and measure
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -50,11 +64,15 @@ env:
 jobs:
   linux:
     name: Blank window memory (Linux, x64)
+    # The third version changes the Windows window only.
+    if: inputs.variant != 'one-device'
     runs-on: ubuntu-latest
     # The renderer build is most of it; Compose from source on a cache miss is the rest.
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: ./.github/actions/maven-mirror
 
@@ -178,7 +196,7 @@ jobs:
           {
             cat "$out/summary.md"
             echo "Xvfb has no graphics card: GL is Mesa's software rasteriser, so no driver memory is counted."
-            echo "Commit ${{ github.sha }}, runner $(lsb_release -ds 2>/dev/null || uname -sr)."
+            echo "Version ${{ inputs.variant || 'base' }}, commit $(git rev-parse HEAD), runner $(lsb_release -ds 2>/dev/null || uname -sr)."
             echo
             if [[ -s "$out/smaps-launch-1.txt" ]]; then
               echo "<details><summary>Largest mappings by PSS, launch 1 at its last reading</summary>"
@@ -194,7 +212,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: memory-report-linux-x64
+          name: memory-report-linux-x64${{ inputs.variant && format('-{0}', inputs.variant) || '' }}
           path: ${{ runner.temp }}/memory-report/
           if-no-files-found: ignore
           retention-days: 30
@@ -208,9 +226,9 @@ jobs:
           key: ${{ steps.amper-cache.outputs.cache-primary-key }}
 
   windows:
-    name: Blank window memory (Windows, x64)
+    name: Application memory (Windows, x64)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -221,6 +239,8 @@ jobs:
           git config --global core.longpaths true
 
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Install the Rust toolchain
         run: rustup toolchain install "$RUST_TOOLCHAIN_WINDOWS" --profile minimal && rustup default "$RUST_TOOLCHAIN_WINDOWS"
@@ -230,7 +250,7 @@ jobs:
         # the release build the windows-x64 release asset is packaged from.
         uses: actions/download-artifact@v4
         with:
-          name: windows-static-renderer-kit
+          name: windows-static-renderer-kit${{ inputs.variant && format('-{0}', inputs.variant) || '' }}
           path: renderer/build/windows
 
       - name: Enter the Visual Studio developer environment
@@ -251,45 +271,175 @@ jobs:
           $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           Write-Output "MSVC tools: $bin"
 
-      - name: Build the blank window against the renderer
+      - name: Build the blank window and the conversation against the renderer
         run: |
           set -euo pipefail
           export DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$PWD/renderer/build/windows")"
-          cargo build --release --manifest-path compose-rust/tests/fixtures/blank-window/Cargo.toml
+          for fixture in blank-window conversation; do
+            cargo build --release --manifest-path "compose-rust/tests/fixtures/$fixture/Cargo.toml"
+          done
 
-      - uses: actions/setup-python@v5
+      - name: Build the graphics cost program
+        if: inputs.variant == ''
+        shell: pwsh
+        run: |
+          cl /nologo /EHsc /O2 /Fo"$env:RUNNER_TEMP\" /Fe"$env:RUNNER_TEMP\windows-graphics-cost.exe" renderer/desktop/scripts/windows-graphics-cost.cpp `
+            delayimp.lib /link /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:dcomp.dll
+          exit $LASTEXITCODE
+
+      - name: Measure what each part of the window's graphics costs
+        if: inputs.variant == ''
+        shell: pwsh
+        # As the window makes them, then without one of them at a time.
+        run: |
+          $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/memory-report"
+          $orders = @(
+            'window d3d12 queue on12 swapchain d3d11 surfaces texture',
+            'window d3d12 queue on12 surfaces texture',
+            'window d3d12 queue d3d11 surfaces texture',
+            'window d3d12 queue texture'
+          )
+          foreach ($order in $orders) {
+            "== $order" | Tee-Object -Append "$out/graphics-cost.txt"
+            & "$env:RUNNER_TEMP/windows-graphics-cost.exe" @($order -split ' ') | Tee-Object -Append "$out/graphics-cost.txt"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Measure the other ways to show a window, each without the others
+        if: inputs.variant == ''
+        shell: pwsh
+        # Each in a process of its own, at the blank window's size at 100% and at 200%.
+        run: |
+          $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/memory-report"
+          $failed = 0
+          foreach ($size in '800x600', '1600x1200') {
+            foreach ($way in 'plainwindow bitmap', 'plainwindow d3d11 present11', 'plainwindow d3d12 queue present12', `
+                'window d3d12 queue visual12 second12') {
+              "== $way at $size" | Tee-Object -Append "$out/ways.txt"
+              & "$env:RUNNER_TEMP/windows-graphics-cost.exe" @($way -split ' ') --size $size --frames 300 |
+                Tee-Object -Append "$out/ways.txt"
+              if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
+            }
+          }
+          exit $failed
+
+      - name: Receive the programs of the memory floor
+        if: always() && inputs.variant == ''
+        # Built beside the kit, from the same pieces (windows-static.yml).
+        uses: actions/download-artifact@v4
         with:
-          python-version: '3.12'
+          name: windows-memory-floor
+          path: ${{ runner.temp }}/memory-floor
+
+      - name: Measure from an empty window up, one part at a time
+        if: always() && inputs.variant == ''
+        shell: pwsh
+        run: |
+          ./renderer/desktop/memory-floor/measure.ps1 -Programs "$env:RUNNER_TEMP/memory-floor" `
+            -Out "$env:RUNNER_TEMP/memory-report/floor"
+          exit $LASTEXITCODE
 
       - name: Measure the blank window
+        if: always()
         shell: pwsh
         # The runner has no graphics card; the window takes Windows' software adapter by itself.
         run: |
-          ./.github/scripts/blank-window-memory.ps1 `
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'Blank window' -Regions -At 10,60 `
             -Exe compose-rust/tests/fixtures/blank-window/target/release/blank-window.exe `
-            -Out "$env:RUNNER_TEMP/memory-report" -Launches 3
+            -Out "$env:RUNNER_TEMP/memory-report/blank"
           exit $LASTEXITCODE
+
+      - name: Measure the conversation
+        shell: pwsh
+        # It has read itself through and rests well before 60 s; the last reading is after five
+        # minutes in which nothing changed.
+        run: |
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'A long conversation' -Regions -At 10,60,360 `
+            -Exe compose-rust/tests/fixtures/conversation/target/release/conversation.exe `
+            -Out "$env:RUNNER_TEMP/memory-report/conversation"
+          exit $LASTEXITCODE
+
+      - name: Divide the conversation's memory by who holds it
+        if: always()
+        shell: pwsh
+        # Without one part of the content at a time, and at the end of each run the renderer lets
+        # go of its caches one after another and says what the process holds after each.
+        run: |
+          $env:DXC_METRICS = 'memory'
+          $env:DXC_MEMORY_RELEASE_AT = '60'
+          $failed = 0
+          $fixtures = 'compose-rust/tests/fixtures'
+          foreach ($left in @('nothing', 'pictures', 'korean', 'reading', 'pictures,korean,reading')) {
+            $env:CONVERSATION_WITHOUT = $left
+            $name = $left -replace ',', '-'
+            ./renderer/desktop/scripts/measure-memory.ps1 -Title "A long conversation, without $left" -Launches 1 -At 55,80 `
+              -Exe "$fixtures/conversation/target/release/conversation.exe" -Out "$env:RUNNER_TEMP/memory-report/without-$name"
+            if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
+          }
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'Blank window, caches let go of' -Launches 1 -At 55,80 `
+            -Exe "$fixtures/blank-window/target/release/blank-window.exe" -Out "$env:RUNNER_TEMP/memory-report/blank-released"
+          if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
+          exit $failed
+
+      - name: Measure Ember 0.6.0 as it was published, with its demo data
+        if: always() && inputs.variant == ''
+        shell: pwsh
+        run: |
+          $zip = 'ember-app-v0.6.0-windows-x86_64.zip'
+          Invoke-WebRequest "https://github.com/DarkPyonix/darkpyonix-ember/releases/download/v0.6.0/$zip" -OutFile "$env:RUNNER_TEMP/$zip"
+          $sum = (Get-FileHash "$env:RUNNER_TEMP/$zip" -Algorithm SHA256).Hash
+          if ($sum -ne 'cb8e5e2797324fef545fb392ab7a50b0c5285e425081c535d68556be7512c997') { Write-Host "::error::$zip has the sum $sum"; exit 1 }
+          Expand-Archive "$env:RUNNER_TEMP/$zip" "$env:RUNNER_TEMP/ember"
+          $env:EMBER_DATA_DIR = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/ember-data").FullName
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'Ember 0.6.0, demo data' -Regions -At 10,60,330 `
+            -Exe "$env:RUNNER_TEMP/ember/ember-app.exe" -Out "$env:RUNNER_TEMP/memory-report/ember"
+          $failed = $LASTEXITCODE
+          $env:DXC_METRICS = 'memory'
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'Ember 0.6.0, with the window saying its own steps' -Launches 1 -At 30 `
+            -Exe "$env:RUNNER_TEMP/ember/ember-app.exe" -Out "$env:RUNNER_TEMP/memory-report/ember-steps"
+          exit $failed
 
       - name: Write the summary
         if: always()
         run: |
           set -euo pipefail
           out="$(cygpath -u "$RUNNER_TEMP")/memory-report"
-          [[ -f "$out/samples.json" ]] || { echo "no samples.json: the measurement did not get that far" >&2; exit 1; }
-          python -I .github/scripts/blank-window-memory-summary.py "$out/samples.json" \
-            "Blank window memory, Kotlin/Native renderer (Windows, x64)" | tee "$out/summary.md"
           {
-            cat "$out/summary.md"
-            echo "The runner draws with WARP on the Basic Render Driver at 100% display scale, so no graphics driver memory of a real card is counted."
-            echo "Commit ${{ github.sha }}, runner $(powershell -NoProfile -Command '(Get-CimInstance Win32_OperatingSystem).Caption')."
-            echo
-          } >> "$GITHUB_STEP_SUMMARY"
+            for part in ember ember-steps blank conversation without-nothing without-pictures without-korean without-reading \
+              without-pictures-korean-reading blank-released; do
+              [[ -f "$out/$part/summary.md" ]] && cat "$out/$part/summary.md" || echo "### $part: not measured"
+              echo
+              if grep -qh 'memory-holders\|memory-breakdown' "$out/$part/launch-1.err.log" 2>/dev/null; then
+                echo '```'
+                grep -h 'memory-holders\|memory-breakdown' "$out/$part/launch-1.err.log"
+                echo '```'
+              fi
+            done
+            echo "### What the window's graphics cost, one part after another"
+            echo '```'
+            cat "$out/graphics-cost.txt" || true
+            echo '```'
+            echo "### The other ways to show a window, each alone"
+            echo '```'
+            cat "$out/ways.txt" || true
+            echo '```'
+            for part in "$out"/floor/*/; do
+              case "$part" in *-frames/) continue ;; esac
+              cat "$part/summary.md" || true
+              echo
+            done
+            echo '```'
+            cat "$out/floor/frames.txt" || true
+            echo '```'
+            echo "The runner draws with WARP, Windows' software adapter, so nothing here is a graphics card's driver or memory."
+            echo "Version: ${{ inputs.variant || 'base' }}, commit $(git rev-parse HEAD). Runner image ${ImageOS:-?} ${ImageVersion:-?}, $(nproc) processors."
+          } | tee "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep every sample
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: memory-report-windows-x64
+          name: memory-report-windows-x64${{ inputs.variant && format('-{0}', inputs.variant) || '' }}
           path: ${{ runner.temp }}/memory-report/
           if-no-files-found: ignore
           retention-days: 30
