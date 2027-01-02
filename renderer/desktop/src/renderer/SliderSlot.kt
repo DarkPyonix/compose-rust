@@ -9,7 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 
 // Material 3's slider with a thumb of the caller's, on the Compose this renderer is built with
-// (1.13.0-rc01). There the slider that takes a thumb takes its value as a SliderState and its
+// (1.13.0). There the slider that takes a thumb takes its value as a SliderState and its
 // change as onValueChange, and the value-and-thumb overload is gone. Android builds against
 // Google's Material 3, which still has that overload and not this one, so Android has a file
 // of its own under the same name (android/src/bridge/SliderSlot.kt). The state is kept the way

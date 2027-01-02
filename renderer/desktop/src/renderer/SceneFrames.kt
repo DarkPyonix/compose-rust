@@ -26,7 +26,7 @@ fun connectGraphics() = registerSkikoComposeImplementation()
 // owns its recomposer: a FrameRecomposer runs the frame clock and recomposition, the scene only
 // lays out and draws, and graphics and text reach Skia through a registry the host fills. Every
 // window that makes a scene of its own goes through this file, so the next change to those
-// internals is made here once. It is pinned to Compose 1.13.0-rc01.
+// internals is made here once. It is pinned to Compose 1.13.0.
 class SceneFrames(
     work: CoroutineContext = kotlinx.coroutines.Dispatchers.Unconfined,
     density: Density = Density(1f),

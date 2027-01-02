@@ -6,9 +6,11 @@
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
 
-### Compose fork moved to 1.13.0-rc01-ext.3
+### Compose fork moved to 1.13.0-ext.1
 
-The renderer now builds with the Compose fork's `1.13.0-rc01-ext.3` release (`3bf0a85`). The Compose sources and the windows are the ones of the pin before it; the fork's design system libraries are new, and the renderer does not use them yet. The version is published to local Maven repositories only, so a build of the renderer publishes it there first, as before.
+The renderer now builds with the Compose fork's `1.13.0-ext.1` release (`9323f5e`). The fork's upstream base is Compose Multiplatform's stable `1.13.0`, and the iOS renderer moves to JetBrains' `1.13.0` with it. skiko stays at `0.156.1`.
+
+A web view whose page's process ended cannot be used again. `reload()` and a new address after that open the page in a new view; until it is ready, the fallback stays.
 
 ### A macOS window shows its bar's title, and is listed by it
 
