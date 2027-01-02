@@ -46,5 +46,8 @@
             android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode" />
+        <service
+            android:name="dev.darkpyonix.composerust.ui.platform.WebScreenOpenerService"
+            android:exported="false" />
     </application>
 </manifest>
