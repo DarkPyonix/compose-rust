@@ -97,11 +97,11 @@ private class MwWindow(
     }
 
     var minimumSize: Pair<Float, Float>? = null
-    var titleBarHeight: Float? = null
+    var shownTitleBarHeight: Float? = null
 
     override fun setTitleBarHeight(height: Float?) {
         calls += "setTitleBarHeight"
-        titleBarHeight = height
+        shownTitleBarHeight = height
     }
 
     override fun setMinimumSize(width: Float, height: Float) {
@@ -640,9 +640,9 @@ class MultiWindowTest {
         assertFalse(fake.calls.contains("setTitleBarHeight"))
 
         h.batch(Mutation.SetProp(1, PropertyKind.WindowTitleBarHeight, PropertyValue.Float(44f)))
-        assertEquals(44f, fake.titleBarHeight)
+        assertEquals(44f, fake.shownTitleBarHeight)
         h.batch(Mutation.SetProp(1, PropertyKind.WindowTitleBarHeight, PropertyValue.Float(0f)))
-        assertEquals(null, fake.titleBarHeight, "no height is the system's")
+        assertEquals(null, fake.shownTitleBarHeight, "no height is the system's")
         assertTrue(h.errors().isEmpty())
     }
 
